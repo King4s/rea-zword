@@ -1,0 +1,86 @@
+name: Zword Hybrid CI
+
+on:
+  push:
+    branches: [feat/zword-hybrid]
+  pull_request:
+    branches: [feat/zword-hybrid]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      ZWORD_VERSION: "0.2.7"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Zword v0.2.7 (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p "$RUNNER_TEMP/zword"
+          curl -sSL -o "$RUNNER_TEMP/zword.tar.gz" "https://github.com/sai2fast/zword/releases/download/v${ZWORD_VERSION}/zword-v${ZWORD_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          tar -xzf "$RUNNER_TEMP/zword.tar.gz" -C "$RUNNER_TEMP/zword"
+          ZBIN="$(find "$RUNNER_TEMP/zword" -type f -name zword | head -n 1)"
+          ZDIR="$(dirname "$ZBIN")"
+          chmod +x "$ZDIR/zword" "$ZDIR/zword-mcp"
+          echo "REA_ZWORD_COMMAND=$ZDIR/zword" >> "$GITHUB_ENV"
+          echo "REA_ZWORD_MCP_COMMAND=$ZDIR/zword-mcp" >> "$GITHUB_ENV"
+
+      - name: Install Zword v0.2.7 and matching Windows native addon
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zdir = Join-Path $env:RUNNER_TEMP 'zword'
+          New-Item -ItemType Directory -Force -Path $zdir | Out-Null
+          $zip = Join-Path $env:RUNNER_TEMP 'zword.zip'
+          curl.exe -sSL -o $zip "https://github.com/sai2fast/zword/releases/download/v$env:ZWORD_VERSION/zword-v$env:ZWORD_VERSION-x86_64-pc-windows-msvc.zip"
+          Expand-Archive -Path $zip -DestinationPath $zdir -Force
+          $zbin = (Get-ChildItem -Recurse -File $zdir -Filter zword.exe | Select-Object -First 1).FullName
+          $zmcp = (Get-ChildItem -Recurse -File $zdir -Filter zword-mcp.exe | Select-Object -First 1).FullName
+          "REA_ZWORD_COMMAND=$($zbin.Replace('\','/'))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "REA_ZWORD_MCP_COMMAND=$($zmcp.Replace('\','/'))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $pack = Join-Path $env:RUNNER_TEMP 'rea-pack'
+          New-Item -ItemType Directory -Force -Path $pack | Out-Null
+          Push-Location $pack
+          $tgz = (npm pack rea-agents@7.2.0 --silent | Select-Object -Last 1).Trim()
+          tar -xzf $tgz package/native/windows/build/manifest.json package/native/windows/build/rea-windows-x64.node
+          Pop-Location
+          New-Item -ItemType Directory -Force -Path 'native/windows/build' | Out-Null
+          Copy-Item -Force "$pack/package/native/windows/build/*" 'native/windows/build/'
+
+      - name: Typecheck and compile
+        run: |
+          node node_modules/typescript/bin/tsc --noEmit -p tsconfig.build.json
+          npm run compile
+
+      - name: Module boundaries & numeric limits
+        run: |
+          npm run verify:module-boundaries
+          node scripts/verify/rea-numeric-limits.mjs
+
+      - name: Unit & conformance tests
+        run: npx vitest run src/zword/ZwordProvider.test.ts tests/conformance/providerCapabilityConformance.test.ts tests/evaluation/providerLifecycleCoverage.test.ts
+
+      - name: Real E2E verification (Linux)
+        if: runner.os == 'Linux'
+        run: node scripts/verify-real-zword.mjs /bin/ls
+
+      - name: Real E2E verification (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: node scripts/verify-real-zword.mjs C:\Windows\System32\whoami.exe

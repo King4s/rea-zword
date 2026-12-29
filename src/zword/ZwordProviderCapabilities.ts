@@ -46,10 +46,15 @@ export const zwordLimitations = (
 ): readonly string[] => {
   switch (operation) {
     case "list_documents":
-      return [];
+    case "list_segments":
+    case "read_binary_inventory_summary":
+    case "address_to_file_offset":
+      return [ZWORD_PROVENANCE];
     case "list_procedures":
     case "search_procedures":
     case "procedure_address":
+    case "procedure_info":
+    case "resolve_containing_procedure":
     case "address_name":
       return [ZWORD_PROVENANCE, ZWORD_DISCOVERY_LIMITATION];
     case "list_names":
@@ -59,11 +64,13 @@ export const zwordLimitations = (
     case "set_address_name":
     case "set_comment":
     case "set_inline_comment":
+    case "annotate_native_function":
       return [ZWORD_ANNOTATION_LIMITATION];
     case "list_strings":
     case "search_strings":
       return [ZWORD_PROVENANCE, ZWORD_STRING_LIMITATION];
     case "read_bytes":
+    case "search_bytes":
       return [ZWORD_PROVENANCE, ZWORD_BYTES_LIMITATION];
     case "procedure_callers":
     case "procedure_callees":

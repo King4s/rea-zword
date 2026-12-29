@@ -2,10 +2,17 @@ import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { FunctionDossier } from "../domain/native/functionDossier.js";
+import {
+  nativeFunctionAnnotationsInputSchema,
+  nativeFunctionAnnotationsSchema,
+} from "../domain/native/nativeFunctionAnnotations.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { AnalysisExecution } from "../ports/AnalysisProvider.js";
-import type { ZwordOpsContext } from "./ZwordAnalysisOps.js";
+import {
+  executeZwordAnalyzeFunction,
+  type ZwordOpsContext,
+} from "./ZwordAnalysisOps.js";
 import { ZWORD_PAGE_LIMIT } from "./ZwordConfiguration.js";
 import {
   normalizeZwordAddress,
@@ -313,6 +320,147 @@ export const executeZwordSetComment = async (
         address,
         kind,
         revision: revision.value,
+        store_dir: ctx.runner.storeDir ?? null,
+      },
+    }),
+  );
+};
+
+export const executeZwordAnnotateNativeFunction = async (
+  ctx: ZwordOpsContext,
+  parameters: Readonly<Record<string, JsonValue>>,
+  signal?: AbortSignal,
+): Promise<Result<AnalysisExecution, AnalysisError>> => {
+  const parsed = nativeFunctionAnnotationsInputSchema.safeParse(parameters);
+  if (!parsed.success)
+    return err(
+      new AnalysisInputError("annotate_native_function", {
+        userMessage: parsed.error.issues.map((i) => i.message).join("; "),
+      }),
+    );
+  const input = parsed.data;
+  if (input.signature !== undefined)
+    return err(
+      new AnalysisInputError("annotate_native_function", {
+        userMessage:
+          "Zword's annotate_native_function supports name, comment, and inline_comment. Use provider_id: ghidra or direct zword-mcp apply_type for C prototypes.",
+      }),
+    );
+  const resolved = await ctx.resolveProcedure(
+    "annotate_native_function",
+    input.procedure,
+    "procedure",
+    signal,
+  );
+  if (!resolved.ok) return resolved;
+  const address = resolved.value.address;
+  const edits: Record<string, JsonValue>[] = [];
+  if (input.name !== undefined) {
+    edits.push({
+      kind: "function_name",
+      address,
+      value: input.name.trim(),
+    });
+  }
+  if (input.comment !== undefined) {
+    edits.push(
+      input.comment.length === 0
+        ? { kind: "function_comment", address, op: "remove" }
+        : { kind: "function_comment", address, value: input.comment },
+    );
+  }
+  if (input.inline_comment !== undefined) {
+    edits.push(
+      input.inline_comment.length === 0
+        ? { kind: "address_comment", address, op: "remove" }
+        : { kind: "address_comment", address, value: input.inline_comment },
+    );
+  }
+  const reply = await ctx.runner.callTool(
+    "annotate_native_function",
+    "annotate",
+    { edits, budget_ms: DEFAULT_CALL_BUDGET_MS },
+    { signal, exclusive: true },
+  );
+  if (!reply.ok) return reply;
+  const checked = zwordAnnotateReplySchema.safeParse(reply.value);
+  if (!checked.success)
+    return err(
+      new ProviderAdapterError(ZWORD_PROVIDER_ID, "annotate_native_function", {
+        cause: checked.error,
+        userMessage: "Zword annotate returned an unexpected schema.",
+      }),
+    );
+  if (
+    checked.data.status === "rejected" ||
+    (checked.data.errors?.length ?? 0) > 0
+  )
+    return err(
+      new AnalysisInputError("annotate_native_function", {
+        userMessage:
+          checked.data.errors?.map((e) => e.message).join("; ") ||
+          checked.data.message ||
+          "Zword rejected the annotation batch.",
+      }),
+    );
+  ctx.invalidateProcedures();
+  const [readbackAnns, dossierExec] = await Promise.all([
+    fetchAllAnnotations(ctx, "annotate_native_function", { address }, signal),
+    executeZwordAnalyzeFunction(ctx, { procedure: address }, signal),
+  ]);
+  if (!dossierExec.ok) return dossierExec;
+  let effectiveName = input.name?.trim() ?? resolved.value.value;
+  let effectiveComment: string | null =
+    input.comment === "" ? null : (input.comment ?? null);
+  let effectiveInline: string | null =
+    input.inline_comment === "" ? null : (input.inline_comment ?? null);
+  if (readbackAnns.ok) {
+    effectiveComment = null;
+    effectiveInline = null;
+    for (const entry of readbackAnns.value) {
+      const entryAddr = normalizeZwordAddress(entry.address ?? entry.key);
+      if (entryAddr !== address) continue;
+      if (entry.kind === "function_name" && entry.value)
+        effectiveName = entry.value;
+      else if (entry.kind === "function_comment")
+        effectiveComment = entry.value ?? null;
+      else if (entry.kind === "address_comment")
+        effectiveInline = entry.value ?? null;
+    }
+  }
+  const rawDossier = dossierExec.value.result as Record<string, JsonValue>;
+  const rawProc = (rawDossier.procedure ?? {}) as Record<string, JsonValue>;
+  const alignedDossier = {
+    ...rawDossier,
+    procedure: {
+      ...rawProc,
+      address,
+      name: effectiveName,
+    },
+  };
+  const result = nativeFunctionAnnotationsSchema.parse({
+    annotations: {
+      address,
+      name: effectiveName,
+      comment: effectiveComment,
+      inline_comment: effectiveInline,
+      signature: "unknown",
+      signature_source: "analysis",
+      calling_convention: "unknown",
+    },
+    dossier: alignedDossier,
+    effects: {
+      scope: "session-analysis-database",
+      source_bytes_modified: false,
+      persists_after_close: ctx.runner.isPersistentStore === true,
+    },
+  });
+  return ok(
+    ctx.exec("annotate_native_function", result as unknown as JsonValue, {
+      locations: [{ kind: "address", address }],
+      rawResult: {
+        address,
+        revision: checked.data.revision ?? null,
         store_dir: ctx.runner.storeDir ?? null,
       },
     }),

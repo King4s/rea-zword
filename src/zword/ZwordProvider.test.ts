@@ -291,6 +291,44 @@ const createMockRunner = (
           };
           break;
         }
+        case "inspect_artifact":
+          reply = {
+            observed: {
+              image: {
+                architecture: "x86_64",
+                entry: "0x140001000",
+                format: "pe",
+                image_base: "0x140000000",
+                segments: [
+                  {
+                    name: ".text",
+                    address: "0x140001000",
+                    file_offset: 1024,
+                    file_size: 4096,
+                    memory_size: 4096,
+                    readable: true,
+                    writable: false,
+                    executable: true,
+                  },
+                ],
+              },
+            },
+          };
+          break;
+        case "search_bytes":
+          reply = {
+            hits: [
+              {
+                address: "0x140001000",
+                bytes: "e8 4b 00 00 00",
+                file_offset: 1024,
+                section: ".text",
+                function: { address: "0x140001000", name: "main" },
+              },
+            ],
+            next_cursor: null,
+          };
+          break;
         case "annotations": {
           const filterAddr =
             typeof args.address === "string" ? args.address : undefined;
@@ -391,7 +429,7 @@ describe("ZwordProvider", () => {
     expect(provider.capabilities().map((c) => c.operation)).toEqual(
       ZWORD_OPERATIONS,
     );
-    expect(ZWORD_OPERATIONS).toHaveLength(20);
+    expect(ZWORD_OPERATIONS).toHaveLength(27);
   });
 
   it("answers health and list_documents after session readiness", async () => {
@@ -579,6 +617,82 @@ describe("ZwordProvider", () => {
       expect(d.referenced_strings).toHaveLength(1);
       expect(d.referenced_names).toHaveLength(1);
       expect(d.comments).toHaveLength(2);
+    }
+
+    // New 7 operations (20 -> 27)
+    const segs = await client.execute("list_segments", {});
+    expect(segs.ok).toBe(true);
+    if (segs.ok) expect(segs.value.result).toHaveLength(1);
+
+    const overview = await client.execute("read_binary_inventory_summary", {});
+    expect(overview.ok).toBe(true);
+    if (overview.ok) {
+      const o = overview.value.result as {
+        segment_count: number;
+        procedure_count: number;
+        string_count: number;
+      };
+      expect(o.segment_count).toBe(1);
+      expect(o.procedure_count).toBe(2);
+      expect(o.string_count).toBe(1);
+    }
+
+    const foundBytes = await client.execute("search_bytes", {
+      pattern: "e8 4b ?? ?? ??",
+    });
+    expect(foundBytes.ok).toBe(true);
+    if (foundBytes.ok) {
+      const b = foundBytes.value.result as {
+        matches: unknown[];
+        complete: boolean;
+      };
+      expect(b.matches).toHaveLength(1);
+      expect(b.complete).toBe(true);
+    }
+
+    const foff = await client.execute("address_to_file_offset", {
+      address: "0x140001000",
+    });
+    expect(foff.ok).toBe(true);
+    if (foff.ok)
+      expect((foff.value.result as { file_offset: number }).file_offset).toBe(
+        1024,
+      );
+
+    const containing = await client.execute("resolve_containing_procedure", {
+      address: "0x140001005",
+    });
+    expect(containing.ok).toBe(true);
+    if (containing.ok)
+      expect((containing.value.result as { found: boolean }).found).toBe(true);
+
+    const info = await client.execute("procedure_info", {
+      procedure: "0x140001000",
+    });
+    expect(info.ok).toBe(true);
+    if (info.ok)
+      expect(
+        (info.value.result as { basicblock_count: number }).basicblock_count,
+      ).toBe(1);
+
+    const annBatch = await client.execute("annotate_native_function", {
+      procedure: "0x140001000",
+      name: "app_entry",
+      comment: "Atomic comment",
+      inline_comment: "Atomic inline",
+    });
+    expect(annBatch.ok).toBe(true);
+    if (annBatch.ok) {
+      const a = annBatch.value.result as {
+        annotations: {
+          name: string;
+          comment: string | null;
+          inline_comment: string | null;
+        };
+      };
+      expect(a.annotations.name).toBe("app_entry");
+      expect(a.annotations.comment).toBe("Atomic comment");
+      expect(a.annotations.inline_comment).toBe("Atomic inline");
     }
   });
 

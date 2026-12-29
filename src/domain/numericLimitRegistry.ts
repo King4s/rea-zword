@@ -106,6 +106,38 @@ export const NUMERIC_LIMIT_REGISTRY = [
       "Selects the Kuna worker-pool width when the provider builds its run slots. The pool is not resized for a process that is already running.",
   },
   {
+    name: "REA_ZWORD_CONCURRENCY",
+    update_mode: "restart",
+    policy: "restart-only",
+    read: "startup",
+    reason:
+      "Selects Zword's bounded read concurrency and --jobs worker count when a session spawns zword-mcp. A running worker pool is not resized.",
+  },
+  {
+    name: "REA_ZWORD_TIMEOUT_MS",
+    update_mode: "restart",
+    policy: "restart-only",
+    read: "startup",
+    reason:
+      "Sets the default per-operation deadline for Zword MCP calls when the provider reads its configuration at session startup.",
+  },
+  {
+    name: "REA_ZWORD_PREPARE_BUDGET_MS",
+    update_mode: "restart",
+    policy: "restart-only",
+    read: "startup",
+    reason:
+      "Sets the initial prepare_binary index budget for Zword sessions when the provider reads its configuration at session startup.",
+  },
+  {
+    name: "REA_ZWORD_IMPORT_TIMEOUT_MS",
+    update_mode: "restart",
+    policy: "restart-only",
+    read: "startup",
+    reason:
+      "Sets the timeout for the initial zword import command when a session starts.",
+  },
+  {
     name: "REA_MCP_DOCTOR_DEADLINE_MS",
     update_mode: "restart",
     policy: "restart-only",

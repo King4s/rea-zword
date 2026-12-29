@@ -369,6 +369,58 @@ export const mapZwordStringRow = (
   return { address: normalized, value: row.text };
 };
 
+export const zwordInspectArtifactSchema = z.object({
+  observed: z
+    .object({
+      image: z
+        .object({
+          architecture: z.string().optional(),
+          entry: z.string().nullable().optional(),
+          format: z.string().optional(),
+          image_base: z.string().nullable().optional(),
+          segments: z
+            .array(
+              z.object({
+                name: z.string(),
+                address: z.string(),
+                file_offset: z.number().int().nonnegative().optional(),
+                file_size: z.number().int().nonnegative().optional(),
+                memory_size: z.number().int().nonnegative().optional(),
+                readable: z.boolean().optional(),
+                writable: z.boolean().optional(),
+                executable: z.boolean().optional(),
+              }),
+            )
+            .optional(),
+        })
+        .passthrough()
+        .optional(),
+    })
+    .passthrough()
+    .optional(),
+});
+
+export const zwordSearchBytesSchema = z.object({
+  hits: z
+    .array(
+      z.object({
+        address: z.string(),
+        bytes: z.string().optional(),
+        file_offset: z.number().int().nonnegative().nullable().optional(),
+        section: z.string().nullable().optional(),
+        function: z
+          .object({
+            address: z.string(),
+            name: z.string().nullable().optional(),
+          })
+          .nullable()
+          .optional(),
+      }),
+    )
+    .optional(),
+  next_cursor: z.string().nullable().optional(),
+});
+
 export const safeJsonRecord = (
   value: Readonly<Record<string, unknown>>,
 ): Record<string, JsonValue> => value as Record<string, JsonValue>;

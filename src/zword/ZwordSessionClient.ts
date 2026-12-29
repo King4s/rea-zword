@@ -46,11 +46,20 @@ import {
   executeZwordXrefs,
 } from "./ZwordReferenceOps.js";
 import {
+  executeZwordAnnotateNativeFunction,
   executeZwordListNames,
   executeZwordReadComment,
   executeZwordSetAddressName,
   executeZwordSetComment,
 } from "./ZwordAnnotationsOps.js";
+import {
+  executeZwordAddressToFileOffset,
+  executeZwordInventorySummary,
+  executeZwordListSegments,
+  executeZwordProcedureInfo,
+  executeZwordResolveContainingProcedure,
+  executeZwordSearchBytes,
+} from "./ZwordInspectOps.js";
 import {
   ZWORD_MAX_INVENTORY_ROWS,
   ZWORD_PAGE_LIMIT,
@@ -231,6 +240,9 @@ export class ZwordSessionClient implements AnalysisClient {
 
     if (
       operation !== "read_bytes" &&
+      operation !== "search_bytes" &&
+      operation !== "list_segments" &&
+      operation !== "address_to_file_offset" &&
       operation !== "comment" &&
       operation !== "inline_comment" &&
       operation !== "set_comment" &&
@@ -276,6 +288,32 @@ export class ZwordSessionClient implements AnalysisClient {
             analysisProfile: this.profile,
             cachePolicy: "live",
           }),
+        );
+      case "list_segments":
+        return executeZwordListSegments(this.#ops, options.signal);
+      case "read_binary_inventory_summary":
+        return executeZwordInventorySummary(this.#ops, options.signal);
+      case "search_bytes":
+        return executeZwordSearchBytes(this.#ops, parameters, options.signal);
+      case "address_to_file_offset":
+        return executeZwordAddressToFileOffset(
+          this.#ops,
+          parameters,
+          options.signal,
+        );
+      case "resolve_containing_procedure":
+        return executeZwordResolveContainingProcedure(
+          this.#ops,
+          parameters,
+          options.signal,
+        );
+      case "procedure_info":
+        return executeZwordProcedureInfo(this.#ops, parameters, options.signal);
+      case "annotate_native_function":
+        return executeZwordAnnotateNativeFunction(
+          this.#ops,
+          parameters,
+          options.signal,
         );
       case "list_procedures":
       case "search_procedures":

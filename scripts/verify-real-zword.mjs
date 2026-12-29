@@ -193,6 +193,83 @@ await withVerifierCleanup(async () => {
   assert.ok(namesOk, "Expected non-empty list_names");
   console.log("LIST_NAMES_OK: true");
 
+  // New 7 operations (20 -> 27)
+  const overview = await call("binary_overview", {});
+  const ovData = overview.normalized_result ?? overview.result;
+  assert.ok(
+    ovData?.procedure_count > 0 && ovData?.segment_count > 0,
+    "Expected binary_overview counts",
+  );
+  console.log(
+    "BINARY_OVERVIEW_OK: segs=",
+    ovData.segment_count,
+    "procs=",
+    ovData.procedure_count,
+    "strings=",
+    ovData.string_count,
+  );
+
+  const segs = await call("list_segments", {});
+  const segRows = segs.normalized_result ?? segs.result ?? [];
+  assert.ok(
+    Array.isArray(segRows) && segRows.length > 0,
+    "Expected non-empty list_segments",
+  );
+  console.log("LIST_SEGMENTS_OK:", segRows.length);
+
+  const sb = await call("search_bytes", {
+    pattern: "48 8d 0d ?? ?? ?? ??",
+    limit: 5,
+  });
+  const sbData = sb.normalized_result ?? sb.result;
+  assert.ok(
+    Array.isArray(sbData?.matches) && sbData.matches.length > 0,
+    "Expected search_bytes matches",
+  );
+  console.log("SEARCH_BYTES_OK:", sbData.matches.length);
+
+  const foff = await call("address_to_file_offset", { address: addr });
+  const foffData = foff.normalized_result ?? foff.result;
+  assert.ok(
+    typeof foffData?.file_offset === "number",
+    "Expected numeric file_offset",
+  );
+  console.log("FILE_OFFSET_OK:", foffData.file_offset);
+
+  const containing = await call("resolve_containing_procedure", {
+    address: addr,
+  });
+  const cData = containing.normalized_result ?? containing.result;
+  assert.equal(
+    cData?.found,
+    true,
+    "Expected resolve_containing_procedure found=true",
+  );
+  console.log("CONTAINING_PROC_OK:", cData.procedure?.address);
+
+  const pInfo = await call("procedure_info", { procedure: chosen });
+  const piData = pInfo.normalized_result ?? pInfo.result;
+  assert.ok(piData?.entrypoint, "Expected procedure_info entrypoint");
+  console.log(
+    "PROCEDURE_INFO_OK: blocks=",
+    piData.basicblock_count,
+    "len=",
+    piData.length,
+  );
+
+  const batchAnn = await call("annotate_native_function", {
+    procedure: addr,
+    comment: "rea-zword-batch-check",
+  });
+  const batchData = batchAnn.normalized_result ?? batchAnn.result;
+  assert.equal(
+    batchData?.annotations?.comment,
+    "rea-zword-batch-check",
+    "Expected batch annotate readback",
+  );
+  await call("set_comment", { address: addr, comment: "" });
+  console.log("ANNOTATE_BATCH_OK: true");
+
   // Rich parallel analyze_function dossier
   const dossier = await call("analyze_function", {
     procedure: chosen,

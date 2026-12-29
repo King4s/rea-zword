@@ -11,6 +11,8 @@ export const ZWORD_PROVIDER_IDENTITY = Object.freeze({
 
 export const ZWORD_OPERATIONS = Object.freeze([
   "list_documents",
+  "list_segments",
+  "read_binary_inventory_summary",
   "list_procedures",
   "search_procedures",
   "list_names",
@@ -19,9 +21,14 @@ export const ZWORD_OPERATIONS = Object.freeze([
   "set_comment",
   "inline_comment",
   "set_inline_comment",
+  "annotate_native_function",
   "list_strings",
   "search_strings",
   "read_bytes",
+  "search_bytes",
+  "address_to_file_offset",
+  "resolve_containing_procedure",
+  "procedure_info",
   "procedure_address",
   "address_name",
   "procedure_pseudo_code",
@@ -33,6 +40,15 @@ export const ZWORD_OPERATIONS = Object.freeze([
 ] as const satisfies readonly Exclude<AnalysisOperation, "health">[]);
 
 export type ZwordOperation = (typeof ZWORD_OPERATIONS)[number];
+
+/** Public tool names corresponding to ZWORD_OPERATIONS (maps internal summary op to binary_overview). */
+export const ZWORD_PUBLIC_OPERATIONS = Object.freeze(
+  ZWORD_OPERATIONS.map((operation) =>
+    operation === "read_binary_inventory_summary"
+      ? "binary_overview"
+      : operation,
+  ),
+);
 
 export const isZwordOperation = (
   operation: AnalysisOperation,
