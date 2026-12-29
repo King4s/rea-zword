@@ -5,13 +5,14 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { DEFAULT_REGEX_MATCHING_DEADLINE } from "../config/regexMatchingDeadline.js";
 import { DEFAULT_REGEX_WORKER_HEAP_REQUEST } from "../config/regexWorkerHeapRequest.js";
+import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { createAnalysisProfile } from "../domain/analysisProfile.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { err, ok, type Result } from "../domain/result.js";
-import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { readZwordConfiguration } from "./ZwordConfiguration.js";
+import { inspectZwordProvider } from "./ZwordDoctor.js";
 import type { ZwordMcpRunner } from "./ZwordMcpSession.js";
 import { ZwordProvider } from "./ZwordProvider.js";
 import {
@@ -47,9 +48,7 @@ const makeFakeExeDir = (includeMcp: boolean): string => {
   writeFileSync(
     join(dir, process.platform === "win32" ? "zword.exe" : "zword"),
     "stub",
-    {
-      mode: 0o755,
-    },
+    { mode: 0o755 },
   );
   if (includeMcp) {
     writeFileSync(
@@ -61,16 +60,37 @@ const makeFakeExeDir = (includeMcp: boolean): string => {
   return dir;
 };
 
+interface MockAnnotation {
+  kind: string;
+  key: string;
+  value: string;
+}
+
 const createMockRunner = (
   options: {
     failCloseOnce?: boolean;
     delayMs?: number;
   } = {},
-): ZwordMcpRunner & { closedCount: number } => {
+): ZwordMcpRunner & {
+  closedCount: number;
+  calls: { tool: string; args: Readonly<Record<string, JsonValue>> }[];
+} => {
   let pendingCleanup = false;
   let closedCount = 0;
   let failedOnce = false;
+  let revision = 1;
+  const annotations: MockAnnotation[] = [
+    { kind: "global_name", key: "0x140002000", value: "g_greeting" },
+  ];
+  const calls: { tool: string; args: Readonly<Record<string, JsonValue>> }[] =
+    [];
+
   return {
+    storeDir: "C:\\zword-data\\store",
+    isPersistentStore: true,
+    get calls() {
+      return calls;
+    },
     get closedCount() {
       return closedCount;
     },
@@ -81,6 +101,7 @@ const createMockRunner = (
       return ok(SAMPLE_TARGET.sha256);
     },
     async callTool(_op, toolName, args, callOpts) {
+      calls.push({ tool: toolName, args });
       if (options.delayMs) {
         await new Promise<void>((resolve) => {
           const timer = setTimeout(resolve, options.delayMs);
@@ -122,6 +143,14 @@ const createMockRunner = (
             },
           };
           break;
+        case "analyze_function":
+          reply = {
+            artifact_id: "graph-fast-1",
+            block_count: 1,
+            instruction_count: 2,
+            status: "complete",
+          };
+          break;
         case "decompile":
           reply = {
             address: String(args.address),
@@ -135,40 +164,88 @@ const createMockRunner = (
             },
           };
           break;
-        case "read_pinned_function":
+        case "read_pinned_function": {
+          const offset = Number(args.offset ?? 0);
+          reply =
+            offset === 0
+              ? {
+                  blocks: [
+                    {
+                      start: "0x140001000",
+                      successors: ["0x140001005"],
+                      instructions: [
+                        {
+                          address: "0x140001000",
+                          bytes: "e84b000000",
+                          text: "call 0x140001050",
+                          size: 5,
+                        },
+                      ],
+                    },
+                  ],
+                  next_offset: 1,
+                }
+              : {
+                  blocks: [
+                    {
+                      start: "0x140001005",
+                      successors: [],
+                      instructions: [
+                        {
+                          address: "0x140001005",
+                          bytes: "c3",
+                          text: "ret",
+                          size: 1,
+                        },
+                      ],
+                    },
+                  ],
+                  next_offset: null,
+                };
+          break;
+        }
+        case "read_function_data_references":
           reply = {
             blocks: [
               {
-                start: "0x140001000",
-                successors: [],
-                instructions: [
+                address: "0x140001000",
+                references: [
                   {
-                    address: "0x140001000",
-                    bytes: "e84b000000",
-                    text: "call 0x140001050",
-                    size: 5,
-                  },
-                  {
-                    address: "0x140001005",
-                    bytes: "c3",
-                    text: "ret",
-                    size: 1,
+                    source: "0x140001000",
+                    target: "0x140002000",
+                    kind: "data_address",
                   },
                 ],
               },
             ],
+            next_offset: null,
           };
           break;
-        case "callers":
-          reply = {
-            status: "partial",
-            callers: [{ address: "0x140001000", name: "main", via: "call" }],
-          };
+        case "callers": {
+          const offset = Number(args.offset ?? 0);
+          reply =
+            offset === 0
+              ? {
+                  status: "partial",
+                  callers: [
+                    { address: "0x140001000", name: "main", via: "call" },
+                  ],
+                  next_offset: 1,
+                }
+              : {
+                  status: "partial",
+                  callers: [
+                    { address: "0x140001080", name: "entry", via: "call" },
+                  ],
+                  next_offset: null,
+                };
           break;
+        }
         case "callees":
           reply = {
             status: "complete",
             callees: [{ address: "0x140001050", name: "helper", via: "call" }],
+            next_offset: null,
           };
           break;
         case "xrefs":
@@ -181,6 +258,7 @@ const createMockRunner = (
                 function: { address: "0x140001000", name: "main" },
               },
             ],
+            next_offset: null,
           };
           break;
         case "search_strings":
@@ -204,15 +282,50 @@ const createMockRunner = (
             next_offset: null,
           };
           break;
-        case "read_native_bytes":
+        case "read_native_bytes": {
+          const len = Number(args.length ?? 4);
           reply = {
             address: String(args.address),
-            data_base64: Buffer.from([0x48, 0x89, 0xe5, 0xc3]).toString(
-              "base64",
-            ),
+            data_base64: Buffer.alloc(len, 0x90).toString("base64"),
             file_offset: 1024,
           };
           break;
+        }
+        case "annotations": {
+          const filterAddr =
+            typeof args.address === "string" ? args.address : undefined;
+          const entries =
+            filterAddr === undefined
+              ? annotations
+              : annotations.filter((a) => a.key === filterAddr);
+          reply = {
+            status: "complete",
+            revision,
+            entries: entries.map((e) => ({ ...e })),
+            next_offset: null,
+          };
+          break;
+        }
+        case "annotate": {
+          const edits = (args.edits as Record<string, JsonValue>[]) ?? [];
+          for (const edit of edits) {
+            const addr = String(edit.address);
+            const kind = String(edit.kind);
+            const idx = annotations.findIndex(
+              (a) => a.key === addr && a.kind === kind,
+            );
+            if (edit.op === "remove") {
+              if (idx !== -1) annotations.splice(idx, 1);
+            } else {
+              const entry = { kind, key: addr, value: String(edit.value) };
+              if (idx !== -1) annotations[idx] = entry;
+              else annotations.push(entry);
+            }
+          }
+          revision += 1;
+          reply = { status: "applied", revision };
+          break;
+        }
         default:
           throw new Error(`Unexpected tool ${toolName}`);
       }
@@ -224,9 +337,7 @@ const createMockRunner = (
         failedOnce = true;
         pendingCleanup = true;
         return err(
-          new ProviderCleanupError("zword", ["store"], {
-            reason: "busy",
-          }),
+          new ProviderCleanupError("zword", ["store"], { reason: "busy" }),
         );
       }
       pendingCleanup = false;
@@ -236,10 +347,14 @@ const createMockRunner = (
 };
 
 describe("ZwordProvider", () => {
-  it("reports unavailability when REA_ZWORD_COMMAND is unset, relative, or missing sibling zword-mcp", () => {
+  it("reports unavailability when REA_ZWORD_COMMAND is unset, relative, or missing sibling zword-mcp", async () => {
     const unset = new ZwordProvider({});
     expect(unset.inspectAvailability().status).toBe("unavailable");
     expect(unset.inspectAvailability().code).toBe("not_configured");
+
+    const doctorUnset = await inspectZwordProvider({}, process.platform);
+    expect(doctorUnset.available).toBe(false);
+    expect(doctorUnset.configured).toBe(false);
 
     const rel = new ZwordProvider({ REA_ZWORD_COMMAND: "zword.exe" });
     expect(rel.inspectAvailability().code).toBe("open_options_invalid");
@@ -276,6 +391,7 @@ describe("ZwordProvider", () => {
     expect(provider.capabilities().map((c) => c.operation)).toEqual(
       ZWORD_OPERATIONS,
     );
+    expect(ZWORD_OPERATIONS).toHaveLength(20);
   });
 
   it("answers health and list_documents after session readiness", async () => {
@@ -315,7 +431,7 @@ describe("ZwordProvider", () => {
     expect(res.ok).toBe(false);
   });
 
-  it("executes all 14 native operations over the Zword MCP runner", async () => {
+  it("executes all 20 native operations with pagination, chunking, call_destination, and rich dossier", async () => {
     const runner = createMockRunner();
     const client = new ZwordSessionClient(
       SAMPLE_TARGET,
@@ -327,6 +443,7 @@ describe("ZwordProvider", () => {
         prepareBudgetMs: 10_000,
       },
     );
+
     expect((await client.execute("list_documents", {})).ok).toBe(true);
     const procs = await client.execute("list_procedures", {});
     expect(procs.ok).toBe(true);
@@ -346,18 +463,37 @@ describe("ZwordProvider", () => {
     expect(
       (await client.execute("address_name", { address: "0x140001000" })).ok,
     ).toBe(true);
+
+    // call_destination passes assume_entry: true
+    const callDest = await client.execute("procedure_pseudo_code", {
+      procedure: "0x140001090",
+      analysis: "call_destination",
+    });
+    expect(callDest.ok).toBe(true);
     expect(
-      (await client.execute("procedure_pseudo_code", { procedure: "main" })).ok,
+      runner.calls.some(
+        (c) => c.tool === "decompile" && c.args.assume_entry === true,
+      ),
     ).toBe(true);
+
+    // procedure_assembly uses fast analyze_function + full paged read_pinned_function
     const asm = await client.execute("procedure_assembly", {
       procedure: "0x140001000",
     });
     expect(asm.ok).toBe(true);
-    if (asm.ok) expect(String(asm.value.result)).toContain("call 0x140001050");
+    if (asm.ok) {
+      expect(String(asm.value.result)).toContain("call 0x140001050");
+      expect(String(asm.value.result)).toContain("ret");
+    }
+    expect(runner.calls.some((c) => c.tool === "analyze_function")).toBe(true);
 
-    expect(
-      (await client.execute("procedure_callers", { procedure: "helper" })).ok,
-    ).toBe(true);
+    // Paginated callers (2 pages -> 2 entries)
+    const callers = await client.execute("procedure_callers", {
+      procedure: "helper",
+    });
+    expect(callers.ok).toBe(true);
+    if (callers.ok) expect(callers.value.result).toHaveLength(2);
+
     expect(
       (await client.execute("procedure_callees", { procedure: "main" })).ok,
     ).toBe(true);
@@ -376,20 +512,74 @@ describe("ZwordProvider", () => {
     });
     expect(sSearch.ok).toBe(true);
 
+    // Chunked read_bytes (> 4096 bytes)
     const bytes = await client.execute("read_bytes", {
       address: "0x140001000",
-      length: 4,
+      length: 5000,
     });
     expect(bytes.ok).toBe(true);
-    if (bytes.ok)
-      expect((bytes.value.result as { bytes_hex: string }).bytes_hex).toBe(
-        "4889e5c3",
-      );
+    if (bytes.ok) {
+      const b = bytes.value.result as {
+        returned_bytes: number;
+        complete: boolean;
+      };
+      expect(b.returned_bytes).toBe(5000);
+      expect(b.complete).toBe(true);
+    }
 
+    // Editable annotations CRUD + list_names
+    const setName = await client.execute("set_address_name", {
+      address: "0x140001000",
+      name: "app_main",
+    });
+    expect(setName.ok && setName.value.result === true).toBe(true);
+    const names = await client.execute("list_names", {});
+    expect(names.ok).toBe(true);
+    if (names.ok) {
+      const rows = names.value.result as { address: string; value: string }[];
+      expect(rows.some((r) => r.value === "app_main")).toBe(true);
+      expect(rows.some((r) => r.value === "g_greeting")).toBe(true);
+    }
+
+    const setCmt = await client.execute("set_comment", {
+      address: "0x140001000",
+      comment: "Entry comment",
+    });
+    expect(setCmt.ok && setCmt.value.result === true).toBe(true);
+    const readCmt = await client.execute("comment", { address: "0x140001000" });
+    expect(readCmt.ok && readCmt.value.result === "Entry comment").toBe(true);
+
+    const setInline = await client.execute("set_inline_comment", {
+      address: "0x140001005",
+      comment: "Returns status",
+    });
+    expect(setInline.ok && setInline.value.result === true).toBe(true);
+    const readInline = await client.execute("inline_comment", {
+      address: "0x140001005",
+    });
+    expect(readInline.ok && readInline.value.result === "Returns status").toBe(
+      true,
+    );
+
+    // Rich analyze_function dossier
     const dossier = await client.execute("analyze_function", {
-      procedure: "main",
+      procedure: "0x140001000",
     });
     expect(dossier.ok).toBe(true);
+    if (dossier.ok) {
+      const d = dossier.value.result as {
+        basic_blocks: unknown[];
+        outgoing_references: unknown[];
+        referenced_strings: unknown[];
+        referenced_names: unknown[];
+        comments: unknown[];
+      };
+      expect(d.basic_blocks).toHaveLength(2);
+      expect(d.outgoing_references).toHaveLength(1);
+      expect(d.referenced_strings).toHaveLength(1);
+      expect(d.referenced_names).toHaveLength(1);
+      expect(d.comments).toHaveLength(2);
+    }
   });
 
   it("cancels queued calls immediately without waiting for active work", async () => {

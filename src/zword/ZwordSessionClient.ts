@@ -36,13 +36,21 @@ import {
 import {
   executeZwordAnalyzeFunction,
   executeZwordAssembly,
-  executeZwordCallersOrCallees,
   executeZwordPseudocode,
   executeZwordReadBytes,
   executeZwordStringList,
-  executeZwordXrefs,
   type ZwordOpsContext,
 } from "./ZwordAnalysisOps.js";
+import {
+  executeZwordCallersOrCallees,
+  executeZwordXrefs,
+} from "./ZwordReferenceOps.js";
+import {
+  executeZwordListNames,
+  executeZwordReadComment,
+  executeZwordSetAddressName,
+  executeZwordSetComment,
+} from "./ZwordAnnotationsOps.js";
 import {
   ZWORD_MAX_INVENTORY_ROWS,
   ZWORD_PAGE_LIMIT,
@@ -85,6 +93,7 @@ export class ZwordSessionClient implements AnalysisClient {
         readonly limitations: readonly string[];
       }
     | undefined;
+  readonly #graphArtifactCache = new Map<string, string>();
   readonly #ops: ZwordOpsContext;
 
   constructor(
@@ -98,7 +107,13 @@ export class ZwordSessionClient implements AnalysisClient {
       runner,
       regexMatchingDeadline: options.regexMatchingDeadline,
       regexWorkerHeapRequest: options.regexWorkerHeapRequest,
+      graphArtifactCache: this.#graphArtifactCache,
       exec: (operation, result, extra) => this.#exec(operation, result, extra),
+      loadProcedures: (operation, signal) =>
+        this.#loadProcedures(operation, signal),
+      invalidateProcedures: () => {
+        this.#procedures = undefined;
+      },
       resolveProcedure: (operation, raw, field, signal) =>
         this.#resolveProcedure(operation, raw, field, signal),
       getCachedStrings: () => this.#strings,
@@ -118,6 +133,7 @@ export class ZwordSessionClient implements AnalysisClient {
     this.#closed = true;
     this.#procedures = undefined;
     this.#strings = undefined;
+    this.#graphArtifactCache.clear();
     return this.runner.close();
   }
 
@@ -146,6 +162,8 @@ export class ZwordSessionClient implements AnalysisClient {
             zword: {
               version: this.profile.provider.version,
               binary_id: ready.value,
+              store_dir: this.runner.storeDir ?? null,
+              persistent_store: this.runner.isPersistentStore === true,
             },
           },
           this.profile.provider,
@@ -158,7 +176,7 @@ export class ZwordSessionClient implements AnalysisClient {
         new AnalysisCapabilityUnavailableError(
           ZWORD_PROVIDER_ID,
           operation,
-          "Zword supports native procedure/string lookup, pseudocode, assembly, references, bytes, and dossiers; this operation needs another provider.",
+          "Zword supports native procedure/string/name lookup, annotations, pseudocode, assembly, references, bytes, and dossiers; this operation needs another provider.",
         ),
       );
     const document = parameters.document;
@@ -211,7 +229,13 @@ export class ZwordSessionClient implements AnalysisClient {
         }),
       );
 
-    if (operation !== "read_bytes") {
+    if (
+      operation !== "read_bytes" &&
+      operation !== "comment" &&
+      operation !== "inline_comment" &&
+      operation !== "set_comment" &&
+      operation !== "set_inline_comment"
+    ) {
       const prepared = await this.#ensurePrepared(operation, options.signal);
       if (!prepared.ok) return prepared;
     }
@@ -256,6 +280,30 @@ export class ZwordSessionClient implements AnalysisClient {
       case "list_procedures":
       case "search_procedures":
         return this.#procedureList(operation, search, regex, options.signal);
+      case "list_names":
+        return executeZwordListNames(this.#ops, options.signal);
+      case "set_address_name":
+        return executeZwordSetAddressName(
+          this.#ops,
+          parameters,
+          options.signal,
+        );
+      case "comment":
+      case "inline_comment":
+        return executeZwordReadComment(
+          this.#ops,
+          operation,
+          parameters,
+          options.signal,
+        );
+      case "set_comment":
+      case "set_inline_comment":
+        return executeZwordSetComment(
+          this.#ops,
+          operation,
+          parameters,
+          options.signal,
+        );
       case "procedure_address":
         return this.#procedureAddress(parameters, options.signal);
       case "address_name":
@@ -305,6 +353,7 @@ export class ZwordSessionClient implements AnalysisClient {
       | "rawResult"
       | "relationshipCoverage"
       | "referenceCoverageGaps"
+      | "referencesTruncated"
     > = {},
   ): AnalysisExecution {
     return createAnalysisExecution(result, this.profile.provider, {
@@ -318,6 +367,9 @@ export class ZwordSessionClient implements AnalysisClient {
       ...(extra.referenceCoverageGaps === undefined
         ? {}
         : { referenceCoverageGaps: extra.referenceCoverageGaps }),
+      ...(extra.referencesTruncated === undefined
+        ? {}
+        : { referencesTruncated: extra.referencesTruncated }),
       limitations: [
         ...zwordLimitations(operation),
         ...(extra.limitations ?? []),

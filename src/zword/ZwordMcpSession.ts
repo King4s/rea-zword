@@ -54,6 +54,14 @@ const importReplySchema = z.object({
   size: z.number().int().nonnegative().optional(),
 });
 
+export interface ZwordCallOptions {
+  readonly signal?: AbortSignal | undefined;
+  readonly timeoutMs?: number | undefined;
+  readonly pollPreparing?: boolean | undefined;
+  /** Serialize exclusively against in-flight reads (used for mutations like annotate). */
+  readonly exclusive?: boolean | undefined;
+}
+
 export interface ZwordMcpRunner {
   ensureReady(
     operation: string,
@@ -63,14 +71,12 @@ export interface ZwordMcpRunner {
     operation: string,
     toolName: string,
     args: Readonly<Record<string, JsonValue>>,
-    options?: {
-      readonly signal?: AbortSignal | undefined;
-      readonly timeoutMs?: number | undefined;
-      readonly pollPreparing?: boolean | undefined;
-    },
+    options?: ZwordCallOptions,
   ): Promise<Result<Record<string, JsonValue>, AnalysisError>>;
   close(): Promise<Result<null, AnalysisError>>;
   readonly hasPendingCleanup: boolean;
+  readonly storeDir?: string | null;
+  readonly isPersistentStore?: boolean;
 }
 
 export const zwordCommandDialect = (
@@ -193,6 +199,7 @@ const parseToolReply = (
 };
 
 interface QueuedTask {
+  readonly exclusive: boolean;
   readonly run: () => Promise<void>;
 }
 
@@ -216,6 +223,7 @@ const waitMs = (ms: number, signal: AbortSignal): Promise<void> =>
 export class ZwordMcpSession implements ZwordMcpRunner {
   readonly #sessionAbort = new AbortController();
   #storeDir: string | undefined;
+  readonly #isPersistentStore: boolean;
   #transport: OwnedMcpStdioTransport | undefined;
   #client: StructuredContentMcpClient | undefined;
   #binaryId: string | undefined;
@@ -225,17 +233,41 @@ export class ZwordMcpSession implements ZwordMcpRunner {
   #closing = false;
   #closed = false;
   #pendingCleanup = false;
-  #queueActive = false;
+  #activeCount = 0;
+  #activeExclusive = false;
   readonly #queue: QueuedTask[] = [];
 
   constructor(
     private readonly target: BinaryTarget,
     private readonly config: ZwordConfiguration,
     private readonly environment: Readonly<NodeJS.ProcessEnv>,
-  ) {}
+  ) {
+    this.#isPersistentStore = config.storeDir !== null;
+    if (config.storeDir !== null) this.#storeDir = config.storeDir;
+  }
 
   get hasPendingCleanup(): boolean {
     return this.#pendingCleanup;
+  }
+
+  get storeDir(): string | null {
+    return this.#storeDir ?? this.config.storeDir;
+  }
+
+  get isPersistentStore(): boolean {
+    return this.#isPersistentStore;
+  }
+
+  #childEnvironment(): Readonly<NodeJS.ProcessEnv> {
+    const base = snapshotEnvironment(this.environment, this.config.platform);
+    const overrides: NodeJS.ProcessEnv = {};
+    if (this.config.stateDir !== null)
+      overrides.ZWORD_STATE_DIR = this.config.stateDir;
+    if (this.config.symbolPath !== null)
+      overrides.ZWORD_SYMBOL_PATH = this.config.symbolPath;
+    return Object.keys(overrides).length === 0
+      ? base
+      : { ...base, ...overrides };
   }
 
   #retainStderr(chunk: unknown): void {
@@ -292,19 +324,20 @@ export class ZwordMcpSession implements ZwordMcpRunner {
 
   async #start(operation: string): Promise<Result<string, AnalysisError>> {
     const startSignal = this.#sessionAbort.signal;
-    const storeDir = join(this.config.storeRoot, randomUUID());
+    const storeDir =
+      this.config.storeDir ?? join(this.config.storeRoot, randomUUID());
     this.#storeDir = storeDir;
     this.#pendingCleanup = true;
+    const childEnv = this.#childEnvironment();
     try {
-      await mkdir(this.config.storeRoot, { recursive: true });
+      await mkdir(this.#isPersistentStore ? storeDir : this.config.storeRoot, {
+        recursive: true,
+      });
       const importSnapshot = await runOwnedCommand(
         {
           command: this.config.command,
           arguments: ["import", this.target.path, "--store", storeDir],
-          hostEnvironment: snapshotEnvironment(
-            this.environment,
-            this.config.platform,
-          ),
+          hostEnvironment: childEnv,
           expectedCommand: null,
           runId: randomUUID(),
         },
@@ -347,21 +380,25 @@ export class ZwordMcpSession implements ZwordMcpRunner {
           }),
         );
 
+      const mcpArgs = [
+        "--store",
+        storeDir,
+        "--tools",
+        "all",
+        "--jobs",
+        String(this.config.maxConcurrency),
+        "--structured-content",
+        "--no-local-session",
+        ...(this.config.symbolPath === null
+          ? []
+          : ["--symbol-path", this.config.symbolPath]),
+      ];
+
       const transport = new OwnedMcpStdioTransport(
         {
           command: this.config.mcpCommand,
-          arguments: [
-            "--store",
-            storeDir,
-            "--tools",
-            "all",
-            "--structured-content",
-            "--no-local-session",
-          ],
-          hostEnvironment: snapshotEnvironment(
-            this.environment,
-            this.config.platform,
-          ),
+          arguments: mcpArgs,
+          hostEnvironment: childEnv,
           expectedCommand: null,
         },
         {
@@ -408,13 +445,14 @@ export class ZwordMcpSession implements ZwordMcpRunner {
   }
 
   /**
-   * Enqueue a tool call with its deadline starting immediately on enqueue.
-   * Aborted queued calls settle right away without waiting for active work.
+   * Enqueue a tool call with bounded read concurrency and exclusive write barriers.
+   * Deadlines start immediately on enqueue and aborted queued calls reject immediately.
    */
   #enqueue<T>(
     operation: string,
     signal: AbortSignal,
     timeoutMs: number,
+    exclusive: boolean,
     work: (effectiveSignal: AbortSignal) => Promise<Result<T, AnalysisError>>,
   ): Promise<Result<T, AnalysisError>> {
     if (this.#closing || this.#closed)
@@ -457,6 +495,7 @@ export class ZwordMcpSession implements ZwordMcpRunner {
       signal.addEventListener("abort", onAbort, { once: true });
 
       const task: QueuedTask = {
+        exclusive,
         run: async () => {
           if (settled) return;
           const combined = AbortSignal.any([
@@ -496,25 +535,35 @@ export class ZwordMcpSession implements ZwordMcpRunner {
   }
 
   #drain(): void {
-    if (this.#queueActive) return;
-    const next = this.#queue.shift();
-    if (next === undefined) return;
-    this.#queueActive = true;
-    void next.run().finally(() => {
-      this.#queueActive = false;
-      this.#drain();
-    });
+    while (this.#queue.length > 0 && !this.#activeExclusive) {
+      const next = this.#queue[0]!;
+      if (next.exclusive) {
+        if (this.#activeCount > 0) return;
+        this.#queue.shift();
+        this.#activeExclusive = true;
+        this.#activeCount += 1;
+        void next.run().finally(() => {
+          this.#activeExclusive = false;
+          this.#activeCount -= 1;
+          this.#drain();
+        });
+        return;
+      }
+      if (this.#activeCount >= this.config.maxConcurrency) return;
+      this.#queue.shift();
+      this.#activeCount += 1;
+      void next.run().finally(() => {
+        this.#activeCount -= 1;
+        this.#drain();
+      });
+    }
   }
 
   async callTool(
     operation: string,
     toolName: string,
     args: Readonly<Record<string, JsonValue>>,
-    options: {
-      readonly signal?: AbortSignal | undefined;
-      readonly timeoutMs?: number | undefined;
-      readonly pollPreparing?: boolean | undefined;
-    } = {},
+    options: ZwordCallOptions = {},
   ): Promise<Result<Record<string, JsonValue>, AnalysisError>> {
     const timeoutMs = options.timeoutMs ?? this.config.operationTimeoutMs;
     const startedAt = Date.now();
@@ -522,67 +571,73 @@ export class ZwordMcpSession implements ZwordMcpRunner {
       options.signal === undefined
         ? this.#sessionAbort.signal
         : AbortSignal.any([this.#sessionAbort.signal, options.signal]);
-    return this.#enqueue(operation, signal, timeoutMs, async (callSignal) => {
-      const ready = await this.ensureReady(operation, callSignal);
-      if (!ready.ok) return ready;
-      const client = this.#client;
-      if (client === undefined)
-        return err(
-          new ProviderAdapterError(ZWORD_PROVIDER_ID, operation, {
-            userMessage: "Zword MCP client is not connected.",
-          }),
-        );
-      for (;;) {
-        const remainingMs = Math.max(
-          1_000,
-          timeoutMs - (Date.now() - startedAt),
-        );
-        try {
-          const raw = await client.request(
-            {
-              method: "tools/call",
-              params: {
-                name: toolName,
-                arguments: { binary_id: ready.value, ...args },
-              },
-            },
-            { signal: callSignal, timeout: remainingMs },
-          );
-          const parsed = parseToolReply(operation, toolName, raw);
-          if (!parsed.ok) return parsed;
-          if (
-            options.pollPreparing !== false &&
-            parsed.value.status === "preparing" &&
-            Date.now() - startedAt < timeoutMs - PREPARING_POLL_BACKOFF_MS
-          ) {
-            await waitMs(PREPARING_POLL_BACKOFF_MS, callSignal);
-            if (callSignal.aborted)
-              return err(cancelledBy(operation, callSignal));
-            continue;
-          }
-          return parsed;
-        } catch (cause: unknown) {
-          if (
-            cause instanceof SdkError &&
-            cause.code === SdkErrorCode.RequestTimeout
-          )
-            return err(
-              new AnalysisTimeoutError(operation, timeoutMs, {
-                cause,
-                userMessage: `Zword MCP tool ${toolName} timed out after ${String(timeoutMs)} ms.`,
-              }),
-            );
-          if (callSignal.aborted || cause instanceof AnalysisCancelledError)
-            return err(cancelledBy(operation, callSignal));
+    return this.#enqueue(
+      operation,
+      signal,
+      timeoutMs,
+      options.exclusive === true,
+      async (callSignal) => {
+        const ready = await this.ensureReady(operation, callSignal);
+        if (!ready.ok) return ready;
+        const client = this.#client;
+        if (client === undefined)
           return err(
             new ProviderAdapterError(ZWORD_PROVIDER_ID, operation, {
-              cause,
-              userMessage: `Zword MCP tool ${toolName} failed: ${errorMessage(cause)}`,
+              userMessage: "Zword MCP client is not connected.",
             }),
           );
+        for (;;) {
+          const remainingMs = Math.max(
+            1_000,
+            timeoutMs - (Date.now() - startedAt),
+          );
+          try {
+            const raw = await client.request(
+              {
+                method: "tools/call",
+                params: {
+                  name: toolName,
+                  arguments: { binary_id: ready.value, ...args },
+                },
+              },
+              { signal: callSignal, timeout: remainingMs },
+            );
+            const parsed = parseToolReply(operation, toolName, raw);
+            if (!parsed.ok) return parsed;
+            if (
+              options.pollPreparing !== false &&
+              parsed.value.status === "preparing" &&
+              Date.now() - startedAt < timeoutMs - PREPARING_POLL_BACKOFF_MS
+            ) {
+              await waitMs(PREPARING_POLL_BACKOFF_MS, callSignal);
+              if (callSignal.aborted)
+                return err(cancelledBy(operation, callSignal));
+              continue;
+            }
+            return parsed;
+          } catch (cause: unknown) {
+            if (
+              cause instanceof SdkError &&
+              cause.code === SdkErrorCode.RequestTimeout
+            )
+              return err(
+                new AnalysisTimeoutError(operation, timeoutMs, {
+                  cause,
+                  userMessage: `Zword MCP tool ${toolName} timed out after ${String(timeoutMs)} ms.`,
+                }),
+              );
+            if (callSignal.aborted || cause instanceof AnalysisCancelledError)
+              return err(cancelledBy(operation, callSignal));
+            return err(
+              new ProviderAdapterError(ZWORD_PROVIDER_ID, operation, {
+                cause,
+                userMessage: `Zword MCP tool ${toolName} failed: ${errorMessage(cause)}`,
+              }),
+            );
+          }
         }
-      }
-    });
+      },
+    );
   }
 
   async #cleanupResources(): Promise<Result<null, AnalysisError>> {
@@ -606,7 +661,7 @@ export class ZwordMcpSession implements ZwordMcpRunner {
       }
     }
     const storeDir = this.#storeDir;
-    if (storeDir !== undefined) {
+    if (storeDir !== undefined && !this.#isPersistentStore) {
       try {
         await rm(storeDir, { recursive: true, force: true });
         this.#storeDir = undefined;

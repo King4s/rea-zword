@@ -25,7 +25,7 @@ assert.ok(
   "Set REA_ZWORD_COMMAND to the absolute path of zword / zword.exe",
 );
 
-const client = new Client({ name: "rea-real-zword-verifier", version: "1" });
+const client = new Client({ name: "rea-real-zword-verifier", version: "2" });
 const transport = new OwnedMcpStdioTransport(
   {
     command: process.execPath,
@@ -142,16 +142,58 @@ await withVerifierCleanup(async () => {
       : `summary(${strings.summary?.normalized_result?.parent_evidence_id})`,
   );
 
-  const bytes = await call("read_bytes", { address: addr, length: 16 });
+  // Chunked read_bytes (> 4096 bytes)
+  const bytes = await call("read_bytes", { address: addr, length: 5000 });
   const byteData = bytes.normalized_result ?? bytes.result;
-  assert.ok(byteData?.returned_bytes > 0, "Expected bytes returned");
+  assert.equal(
+    byteData?.returned_bytes,
+    5000,
+    "Expected chunked 5000 bytes returned",
+  );
   console.log(
-    "READ_BYTES_RETURNED:",
+    "CHUNKED_READ_BYTES_OK:",
     byteData.returned_bytes,
-    "HEX:",
-    byteData.bytes_hex,
+    "complete=",
+    byteData.complete,
   );
 
+  // Editable annotation round-trip (set_comment -> comment -> clear)
+  const setRes = await call("set_comment", {
+    address: addr,
+    comment: "rea-zword-e2e-check",
+  });
+  assert.equal(
+    setRes.normalized_result ?? setRes.result,
+    true,
+    "Expected set_comment readback verified",
+  );
+  const readRes = await call("comment", { address: addr });
+  assert.equal(
+    readRes.normalized_result ?? readRes.result,
+    "rea-zword-e2e-check",
+    "Expected comment round-trip match",
+  );
+  const clearRes = await call("set_comment", { address: addr, comment: "" });
+  assert.equal(
+    clearRes.normalized_result ?? clearRes.result,
+    true,
+    "Expected comment clear verified",
+  );
+  console.log("ANNOTATION_ROUNDTRIP_OK: true");
+
+  // list_names
+  const names = await call("list_names", {});
+  const nameRows =
+    names.normalized_result ??
+    names.summary?.normalized_result?.items ??
+    names.result;
+  const namesOk = Array.isArray(nameRows)
+    ? nameRows.length > 0
+    : Boolean(names.summary?.normalized_result?.parent_evidence_id);
+  assert.ok(namesOk, "Expected non-empty list_names");
+  console.log("LIST_NAMES_OK: true");
+
+  // Rich parallel analyze_function dossier
   const dossier = await call("analyze_function", {
     procedure: chosen,
     detail: "complete",
@@ -164,6 +206,12 @@ await withVerifierCleanup(async () => {
   console.log(
     "ANALYZE_FUNCTION_OK: blocks=",
     dossierData.basic_blocks?.length ?? 0,
+    "outgoing_refs=",
+    dossierData.outgoing_references?.length ?? 0,
+    "ref_strings=",
+    dossierData.referenced_strings?.length ?? 0,
+    "ref_names=",
+    dossierData.referenced_names?.length ?? 0,
   );
 }, [
   async () => {

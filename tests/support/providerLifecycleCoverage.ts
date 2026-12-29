@@ -865,7 +865,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       operation: covered(
         test(
           "src/zword/ZwordProvider.test.ts",
-          "executes all 14 native operations over the Zword MCP runner",
+          "executes all 20 native operations with pagination, chunking, call_destination, and rich dossier",
         ),
       ),
       cancel: covered(

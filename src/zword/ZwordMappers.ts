@@ -77,19 +77,50 @@ export const zwordDecompileSchema = z.object({
     .optional(),
 });
 
+export const zwordAnalyzeFunctionSchema = z.object({
+  address: z.string().optional(),
+  artifact_id: z.string().optional(),
+  block_count: z.number().int().nonnegative().optional(),
+  instruction_count: z.number().int().nonnegative().optional(),
+  status: z.string().optional(),
+  graph: z.object({ artifact_id: z.string().optional() }).optional(),
+});
+
+export const zwordPinnedBlockSchema = z.object({
+  start: z.string(),
+  successors: z.array(z.string()).optional(),
+  instructions: z
+    .array(
+      z.object({
+        address: z.string(),
+        bytes: z.string().optional(),
+        text: z.string().optional(),
+        instruction: z.string().optional(),
+        size: z.number().int().nonnegative().optional(),
+      }),
+    )
+    .optional(),
+});
+
+export type ZwordPinnedBlock = z.infer<typeof zwordPinnedBlockSchema>;
+
 export const zwordPinnedFunctionSchema = z.object({
+  blocks: z.array(zwordPinnedBlockSchema).optional(),
+  next_offset: z.number().int().nullable().optional(),
+});
+
+export const zwordDataRefsSchema = z.object({
   blocks: z
     .array(
       z.object({
-        start: z.string(),
-        successors: z.array(z.string()).optional(),
-        instructions: z
+        address: z.string(),
+        references: z
           .array(
             z.object({
-              address: z.string(),
+              source: z.string(),
+              target: z.string(),
+              kind: z.string().optional(),
               bytes: z.string().optional(),
-              text: z.string().optional(),
-              instruction: z.string().optional(),
               size: z.number().int().nonnegative().optional(),
             }),
           )
@@ -190,6 +221,38 @@ export const zwordReadBytesSchema = z.object({
   file_offset: z.number().int().nonnegative().nullable().optional(),
 });
 
+export const zwordAnnotationEntrySchema = z
+  .object({
+    kind: z.string(),
+    address: z.string().nullable().optional(),
+    value: z.string().nullable().optional(),
+    key: z.string().nullable().optional(),
+    variable: z.string().nullable().optional(),
+  })
+  .passthrough();
+
+export const zwordAnnotationsSchema = z.object({
+  status: z.string().optional(),
+  revision: z.number().int().nonnegative().optional(),
+  entries: z.array(zwordAnnotationEntrySchema).optional(),
+  next_offset: z.number().int().nullable().optional(),
+  total: z.number().int().nonnegative().optional(),
+});
+
+export const zwordAnnotateReplySchema = z.object({
+  status: z.string().optional(),
+  revision: z.number().int().nonnegative().optional(),
+  errors: z
+    .array(
+      z.object({
+        index: z.number().int().optional(),
+        message: z.string(),
+      }),
+    )
+    .optional(),
+  message: z.string().optional(),
+});
+
 export interface ZwordProcedureRow {
   readonly address: string;
   readonly value: string;
@@ -202,25 +265,28 @@ export interface ZwordStringRow {
   readonly string?: {
     readonly encoding: string;
     readonly encoding_status: "inferred";
-    readonly termination: "present_or_not_required" | "missing" | "unknown";
+    readonly termination: "present_or_not_required" | "missing";
     readonly byte_length: number;
   };
 }
 
-export const formatZwordAssemblyLines = (
-  pinned: z.infer<typeof zwordPinnedFunctionSchema>,
+export const formatZwordBlocks = (
+  blocks: readonly ZwordPinnedBlock[],
 ): {
   readonly assembly: readonly string[];
   readonly basicBlocks: FunctionDossier["basic_blocks"];
+  readonly instructionAddresses: ReadonlySet<string>;
 } => {
   const assembly: string[] = [];
   const basicBlocks: FunctionDossier["basic_blocks"] = [];
-  for (const block of pinned.blocks ?? []) {
+  const instructionAddresses = new Set<string>();
+  for (const block of blocks) {
     const start = normalizeZwordAddress(block.start) ?? block.start;
     const instructions = block.instructions ?? [];
     let end = start;
     for (const instr of instructions) {
       const addr = normalizeZwordAddress(instr.address) ?? instr.address;
+      instructionAddresses.add(addr);
       const lastBytes =
         instr.size ?? Math.floor((instr.bytes?.length ?? 0) / 2);
       if (addr.startsWith("0x")) {
@@ -238,22 +304,30 @@ export const formatZwordAssemblyLines = (
       ),
     });
   }
-  return { assembly, basicBlocks };
+  return { assembly, basicBlocks, instructionAddresses };
 };
 
 export const zwordRelationshipCoverage = (
   direction: "callers" | "callees",
   status: string | undefined,
-): RelationshipCoverage =>
-  status === "partial"
-    ? {
-        status: "partial",
-        limited_directions: direction === "callers" ? ["callers"] : ["callees"],
-        limitations: [
-          `Zword reported a partial reference index for ${direction}; indirect transfers may be missing.`,
-        ],
-      }
-    : { status: "complete" };
+  truncated = false,
+): RelationshipCoverage => {
+  if (status !== "partial" && !truncated) return { status: "complete" };
+  const limitations: string[] = [];
+  if (status === "partial")
+    limitations.push(
+      `Zword reported a partial reference index for ${direction}; indirect transfers may be missing.`,
+    );
+  if (truncated)
+    limitations.push(
+      `Zword ${direction} listing hit the pagination cap; additional edges may exist.`,
+    );
+  return {
+    status: "partial",
+    limited_directions: direction === "callers" ? ["callers"] : ["callees"],
+    limitations,
+  };
+};
 
 export const zwordProcedureIdentity = (
   address: string,
@@ -276,19 +350,18 @@ export const mapZwordStringRow = (
       ? normalizeZwordAddress(row.address)
       : undefined;
   if (normalized === undefined) return null;
-  if (row.encoding !== undefined && row.byte_length !== undefined) {
+  if (
+    row.encoding !== undefined &&
+    row.byte_length !== undefined &&
+    row.nul_terminated !== undefined
+  ) {
     return {
       address: normalized,
       value: row.text,
       string: {
         encoding: row.encoding,
         encoding_status: "inferred",
-        termination:
-          row.nul_terminated === true
-            ? "present_or_not_required"
-            : row.nul_terminated === false
-              ? "missing"
-              : "unknown",
+        termination: row.nul_terminated ? "present_or_not_required" : "missing",
         byte_length: row.byte_length,
       },
     };

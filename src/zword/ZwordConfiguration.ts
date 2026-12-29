@@ -11,9 +11,13 @@ import {
 export const DEFAULT_ZWORD_OPERATION_TIMEOUT_MS = 120_000;
 export const DEFAULT_ZWORD_PREPARE_BUDGET_MS = 60_000;
 export const DEFAULT_ZWORD_IMPORT_TIMEOUT_MS = 60_000;
+export const DEFAULT_ZWORD_CONCURRENCY = 4;
+export const MAX_ZWORD_CONCURRENCY = 8;
 export const ZWORD_MAX_FUNCTION_TEXT_BYTES = 1024 * 1024;
 export const ZWORD_MAX_INVENTORY_ROWS = 65_536;
 export const ZWORD_MAX_STRING_ROWS = 65_536;
+export const ZWORD_MAX_REFERENCE_ROWS = 4_096;
+export const ZWORD_MAX_PINNED_BLOCKS = 4_096;
 export const ZWORD_PAGE_LIMIT = 256;
 export const ZWORD_MAX_MCP_FRAME_BYTES = 16 * 1024 * 1024;
 export const ZWORD_IMPORT_OUTPUT_BYTES = 1024 * 1024;
@@ -21,7 +25,15 @@ export const ZWORD_IMPORT_OUTPUT_BYTES = 1024 * 1024;
 export interface ZwordConfiguration {
   readonly command: string;
   readonly mcpCommand: string;
+  /** Persistent shared store directory when REA_ZWORD_STORE_DIR is set; null means ephemeral per-session store. */
+  readonly storeDir: string | null;
+  /** Parent directory for ephemeral per-session stores when storeDir is null. */
   readonly storeRoot: string;
+  /** Optional ZWORD_STATE_DIR for authenticated installation key storage. */
+  readonly stateDir: string | null;
+  /** Optional ZWORD_SYMBOL_PATH passed as --symbol-path to zword-mcp for PE PDB lookup. */
+  readonly symbolPath: string | null;
+  readonly maxConcurrency: number;
   readonly operationTimeoutMs: number;
   readonly prepareBudgetMs: number;
   readonly importTimeoutMs: number;
@@ -38,14 +50,15 @@ export interface ZwordConfigurationFailure {
   readonly remediation: string;
 }
 
-const positiveMs = (
+const positiveInt = (
   raw: string | undefined,
   fallback: number,
+  max: number,
 ): number | null => {
   if (raw === undefined || raw.length === 0) return fallback;
   if (!/^[1-9]\d*$/u.test(raw)) return null;
   const value = Number(raw);
-  return Number.isSafeInteger(value) && value <= 2_147_483_647 ? value : null;
+  return Number.isSafeInteger(value) && value <= max ? value : null;
 };
 
 const isUsableExecutable = (
@@ -133,6 +146,20 @@ export const readZwordConfiguration = (
       remediation: ZWORD_COMMAND_REMEDIATION,
     });
 
+  const configuredStoreDir = environment.REA_ZWORD_STORE_DIR;
+  if (
+    configuredStoreDir !== undefined &&
+    configuredStoreDir.length > 0 &&
+    !isAbsolute(configuredStoreDir)
+  )
+    return err({
+      code: "open_options_invalid",
+      reason: `REA_ZWORD_STORE_DIR must be an absolute directory; received ${configuredStoreDir}.`,
+      setting: "REA_ZWORD_STORE_DIR",
+      remediation:
+        "Set REA_ZWORD_STORE_DIR to an absolute owner-only directory, or unset it for ephemeral per-session stores.",
+    });
+
   const configuredStoreRoot = environment.REA_ZWORD_STORE_ROOT;
   if (
     configuredStoreRoot !== undefined &&
@@ -147,9 +174,38 @@ export const readZwordConfiguration = (
         "Set REA_ZWORD_STORE_ROOT to an absolute owner-controlled directory, or unset it to use the default.",
     });
 
-  const operationTimeoutMs = positiveMs(
+  const configuredStateDir = environment.ZWORD_STATE_DIR;
+  if (
+    configuredStateDir !== undefined &&
+    configuredStateDir.length > 0 &&
+    !isAbsolute(configuredStateDir)
+  )
+    return err({
+      code: "open_options_invalid",
+      reason: `ZWORD_STATE_DIR must be an absolute directory; received ${configuredStateDir}.`,
+      setting: "ZWORD_STATE_DIR",
+      remediation:
+        "Set ZWORD_STATE_DIR to an absolute owner-only directory, or unset it to use Zword's default.",
+    });
+
+  const maxConcurrency = positiveInt(
+    environment.REA_ZWORD_CONCURRENCY,
+    DEFAULT_ZWORD_CONCURRENCY,
+    MAX_ZWORD_CONCURRENCY,
+  );
+  if (maxConcurrency === null)
+    return err({
+      code: "open_options_invalid",
+      reason: `REA_ZWORD_CONCURRENCY must be an integer from 1 to ${String(MAX_ZWORD_CONCURRENCY)}; received ${String(environment.REA_ZWORD_CONCURRENCY)}.`,
+      setting: "REA_ZWORD_CONCURRENCY",
+      remediation:
+        "Correct REA_ZWORD_CONCURRENCY or unset it to use the default.",
+    });
+
+  const operationTimeoutMs = positiveInt(
     environment.REA_ZWORD_TIMEOUT_MS,
     DEFAULT_ZWORD_OPERATION_TIMEOUT_MS,
+    2_147_483_647,
   );
   if (operationTimeoutMs === null)
     return err({
@@ -160,9 +216,10 @@ export const readZwordConfiguration = (
         "Correct REA_ZWORD_TIMEOUT_MS or unset it to use the default.",
     });
 
-  const prepareBudgetMs = positiveMs(
+  const prepareBudgetMs = positiveInt(
     environment.REA_ZWORD_PREPARE_BUDGET_MS,
     DEFAULT_ZWORD_PREPARE_BUDGET_MS,
+    2_147_483_647,
   );
   if (prepareBudgetMs === null)
     return err({
@@ -173,9 +230,10 @@ export const readZwordConfiguration = (
         "Correct REA_ZWORD_PREPARE_BUDGET_MS or unset it to use the default.",
     });
 
-  const importTimeoutMs = positiveMs(
+  const importTimeoutMs = positiveInt(
     environment.REA_ZWORD_IMPORT_TIMEOUT_MS,
     DEFAULT_ZWORD_IMPORT_TIMEOUT_MS,
+    2_147_483_647,
   );
   if (importTimeoutMs === null)
     return err({
@@ -186,13 +244,26 @@ export const readZwordConfiguration = (
         "Correct REA_ZWORD_IMPORT_TIMEOUT_MS or unset it to use the default.",
     });
 
+  const symbolPath = environment.ZWORD_SYMBOL_PATH?.trim();
+
   return ok({
     command,
     mcpCommand,
+    storeDir:
+      configuredStoreDir !== undefined && configuredStoreDir.length > 0
+        ? configuredStoreDir
+        : null,
     storeRoot:
       configuredStoreRoot !== undefined && configuredStoreRoot.length > 0
         ? configuredStoreRoot
         : defaultZwordStoreRoot(environment, platform),
+    stateDir:
+      configuredStateDir !== undefined && configuredStateDir.length > 0
+        ? configuredStateDir
+        : null,
+    symbolPath:
+      symbolPath !== undefined && symbolPath.length > 0 ? symbolPath : null,
+    maxConcurrency,
     operationTimeoutMs,
     prepareBudgetMs,
     importTimeoutMs,

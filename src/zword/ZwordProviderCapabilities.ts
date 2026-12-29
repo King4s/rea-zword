@@ -31,9 +31,12 @@ export const ZWORD_STRING_LIMITATION =
   "Zword scans ASCII, UTF-8, and UTF-16LE strings across the image. REA exposes mapped entries with a virtual address; unmapped header/file-only strings are omitted and an empty search is not proof of absence.";
 
 export const ZWORD_BYTES_LIMITATION =
-  "Bytes are read from original file-backed virtual memory via Zword read_native_bytes; unmapped or short ranges return fewer bytes with complete: false.";
+  "Bytes are read from original file-backed virtual memory via chunked Zword read_native_bytes requests; unmapped or short ranges return fewer bytes with complete: false.";
 
 export const ZWORD_TEXT_LIMITATION = `Pseudocode and assembly are exact Zword output (at most ${String(ZWORD_MAX_FUNCTION_TEXT_BYTES)} bytes per decompilation), not directly comparable byte-for-byte with another provider's text.`;
+
+export const ZWORD_ANNOTATION_LIMITATION =
+  "Annotations modify analysis metadata in the Zword store (never executable bytes). When REA_ZWORD_STORE_DIR is set they persist across sessions and are shared with direct zword-mcp; in ephemeral store mode they expire on close.";
 
 export const ZWORD_VALUE_FLOW_UNAVAILABLE =
   "REA's Zword provider does not map Zword value-origin/use queries to native def-use observations; use direct zword-mcp caller_args/value_origin/value_uses tools when needed.";
@@ -49,6 +52,14 @@ export const zwordLimitations = (
     case "procedure_address":
     case "address_name":
       return [ZWORD_PROVENANCE, ZWORD_DISCOVERY_LIMITATION];
+    case "list_names":
+    case "comment":
+    case "inline_comment":
+      return [ZWORD_PROVENANCE, ZWORD_ANNOTATION_LIMITATION];
+    case "set_address_name":
+    case "set_comment":
+    case "set_inline_comment":
+      return [ZWORD_ANNOTATION_LIMITATION];
     case "list_strings":
     case "search_strings":
       return [ZWORD_PROVENANCE, ZWORD_STRING_LIMITATION];

@@ -118,7 +118,11 @@ export class ZwordProvider implements AnalysisProviderCandidate {
       diagnostics: {
         command: config.value.command,
         mcp_command: config.value.mcpCommand,
+        store_dir: config.value.storeDir,
         store_root: config.value.storeRoot,
+        persistent_store: config.value.storeDir !== null,
+        symbol_path: config.value.symbolPath,
+        max_concurrency: config.value.maxConcurrency,
       },
     };
   }
@@ -254,6 +258,9 @@ export class ZwordProvider implements AnalysisProviderCandidate {
             sha256,
             transport: "zword-mcp-stdio",
             cache_policy: "live",
+            persistent_store: config.value.storeDir !== null,
+            symbol_path: config.value.symbolPath,
+            max_concurrency: config.value.maxConcurrency,
             value_flow: "explicitly-unavailable-v1",
           },
         ),

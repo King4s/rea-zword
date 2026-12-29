@@ -460,6 +460,7 @@ export const ENTRY_FILES = Object.freeze(
       wasm: ["WabtArtifactProvider.ts", "WabtRelease.ts"],
       yara: ["YaraMatchesProvider.ts", "YaraProviderIdentity.ts"],
       zword: [
+        "ZwordDoctor.ts",
         "ZwordProvider.ts",
         "ZwordProviderCapabilities.ts",
         "ZwordProviderMetadata.ts",
