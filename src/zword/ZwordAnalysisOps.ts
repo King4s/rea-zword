@@ -2,10 +2,6 @@ import type { RegexMatchingDeadline } from "../config/regexMatchingDeadline.js";
 import type { RegexWorkerHeapRequest } from "../config/regexWorkerHeapRequest.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
-import {
-  analysisSearchPredicate,
-  type AnalysisSearchQuery,
-} from "../domain/analysisSearch.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { combineFunctionRelationshipCoverage } from "../domain/functionCallCoverage.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -18,27 +14,18 @@ import {
   nativeByteReadSchema,
 } from "../domain/native/nativeByteRead.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
-import { extractRequiredRegexLiteral } from "../domain/regexLiteralCandidate.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type {
   AnalysisExecution,
   CreateAnalysisExecutionOptions,
 } from "../ports/AnalysisProvider.js";
-import {
-  launchRegexMatchingLimitation,
-  matchRegexValues,
-  type RegexConfigurationSnapshot,
-} from "../process/RegexMatcher.js";
 import { fetchZwordFunctionAnnotations } from "./ZwordAnnotationsOps.js";
 import {
   ZWORD_MAX_FUNCTION_TEXT_BYTES,
   ZWORD_MAX_PINNED_BLOCKS,
-  ZWORD_MAX_STRING_ROWS,
-  ZWORD_PAGE_LIMIT,
 } from "./ZwordConfiguration.js";
 import {
   formatZwordBlocks,
-  mapZwordStringRow,
   normalizeZwordAddress,
   zwordAddressString,
   zwordAnalyzeFunctionSchema,
@@ -48,7 +35,6 @@ import {
   zwordProcedureIdentity,
   zwordReadBytesSchema,
   zwordRelationshipCoverage,
-  zwordStringsSchema,
   type ZwordPinnedBlock,
   type ZwordProcedureRow,
   type ZwordStringRow,
@@ -67,6 +53,7 @@ import {
   fetchZwordFunctionDataRefs,
   fetchZwordXrefsPaged,
 } from "./ZwordReferenceOps.js";
+import { loadZwordStrings } from "./ZwordStringsOps.js";
 
 const DECOMPILE_PAGE_BYTES = 32 * 1024;
 const DEFAULT_CALL_BUDGET_MS = 20_000;
@@ -383,120 +370,6 @@ export const executeZwordAssembly = async (
   );
 };
 
-const loadStrings = async (
-  ctx: ZwordOpsContext,
-  operation: string,
-  signal?: AbortSignal,
-) => {
-  const cached = ctx.getCachedStrings();
-  if (cached !== undefined) return ok(cached);
-  const rows: ZwordStringRow[] = [];
-  const limitations: string[] = [];
-  let offset = 0;
-  let omittedUnmapped = 0;
-  while (rows.length < ZWORD_MAX_STRING_ROWS) {
-    const reply = await ctx.runner.callTool(
-      operation,
-      "search_strings",
-      { offset, limit: ZWORD_PAGE_LIMIT },
-      { signal },
-    );
-    if (!reply.ok) return reply;
-    const parsed = zwordStringsSchema.safeParse(reply.value);
-    if (!parsed.success)
-      return err(
-        new ProviderAdapterError(ZWORD_PROVIDER_ID, operation, {
-          cause: parsed.error,
-          userMessage: "Zword search_strings returned an unexpected schema.",
-        }),
-      );
-    for (const item of parsed.data.strings ?? []) {
-      const mapped = mapZwordStringRow(item);
-      if (mapped === null) omittedUnmapped += 1;
-      else rows.push(mapped);
-    }
-    const next = parsed.data.next_offset ?? null;
-    if (next === null || next <= offset) break;
-    offset = next;
-  }
-  if (omittedUnmapped > 0)
-    limitations.push(
-      `Omitted ${String(omittedUnmapped)} unmapped file-only string entries without a virtual address.`,
-    );
-  const result = { rows, limitations };
-  ctx.setCachedStrings(result);
-  return ok(result);
-};
-
-export const executeZwordStringList = async (
-  ctx: ZwordOpsContext,
-  operation: "list_strings" | "search_strings",
-  parameters: Readonly<Record<string, JsonValue>>,
-  query: AnalysisSearchQuery | undefined,
-  regex: RegexConfigurationSnapshot | undefined,
-  signal?: AbortSignal,
-): Promise<Result<AnalysisExecution, AnalysisError>> => {
-  const loaded = await loadStrings(ctx, operation, signal);
-  if (!loaded.ok) return loaded;
-  let selected = loaded.value.rows;
-  const extraLimitations = [...loaded.value.limitations];
-  if (operation === "list_strings" && parameters.address !== undefined) {
-    const address = normalizeZwordAddress(parameters.address);
-    if (address === undefined)
-      return err(
-        new AnalysisInputError(
-          operation,
-          { userMessage: "Use an explicit hexadecimal string address." },
-          [{ path: ["address"], reason: "invalid_format" }],
-        ),
-      );
-    selected = selected.filter((row) => row.address === address);
-  }
-  if (query !== undefined) {
-    if (query.mode === "regex") {
-      const req = extractRequiredRegexLiteral(
-        query.pattern,
-        query.case_sensitive,
-      );
-      const pre =
-        req === undefined
-          ? undefined
-          : analysisSearchPredicate({
-              pattern: req,
-              mode: "literal",
-              case_sensitive: query.case_sensitive,
-            });
-      const candidates =
-        pre === undefined ? selected : selected.filter((row) => pre(row.value));
-      const matched = await matchRegexValues({
-        operation,
-        pattern: query.pattern,
-        caseSensitive: query.case_sensitive,
-        values: candidates.map((row) => row.value),
-        signal,
-        deadline: regex?.deadline ?? ctx.regexMatchingDeadline,
-        heapRequest: regex?.heapRequest ?? ctx.regexWorkerHeapRequest,
-      });
-      if (!matched.ok) return matched;
-      selected = matched.value.map((idx) => candidates[idx]!);
-      extraLimitations.push(
-        launchRegexMatchingLimitation(
-          regex?.deadline ?? ctx.regexMatchingDeadline,
-          regex?.heapRequest ?? ctx.regexWorkerHeapRequest,
-        ),
-      );
-    } else {
-      const predicate = analysisSearchPredicate(query);
-      selected = selected.filter((row) => predicate(row.value));
-    }
-  }
-  return ok(
-    ctx.exec(operation, selected as unknown as JsonValue, {
-      limitations: extraLimitations,
-    }),
-  );
-};
-
 export const executeZwordReadBytes = async (
   ctx: ZwordOpsContext,
   parameters: Readonly<Record<string, JsonValue>>,
@@ -602,7 +475,7 @@ export const executeZwordAnalyzeFunction = async (
       dec.value.graphArtifactId,
       signal,
     ),
-    loadStrings(ctx, "analyze_function", signal),
+    loadZwordStrings(ctx, "analyze_function", signal),
     ctx.loadProcedures("analyze_function", signal),
   ]);
   const instrAddrs = asm.ok

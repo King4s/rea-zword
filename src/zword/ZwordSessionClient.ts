@@ -38,9 +38,9 @@ import {
   executeZwordAssembly,
   executeZwordPseudocode,
   executeZwordReadBytes,
-  executeZwordStringList,
   type ZwordOpsContext,
 } from "./ZwordAnalysisOps.js";
+import { executeZwordStringList } from "./ZwordStringsOps.js";
 import {
   executeZwordCallersOrCallees,
   executeZwordXrefs,
