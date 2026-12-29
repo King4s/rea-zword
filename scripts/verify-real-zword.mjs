@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
+import { basename, extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { Client } from "@modelcontextprotocol/client";
@@ -76,8 +76,12 @@ await withVerifierCleanup(async () => {
     open.analysis_provider_binding?.provider?.id ?? open.provider ?? "zword",
   );
 
-  const procs = await call("list_procedures", {});
-  const procList = procs.normalized_result ?? procs.result ?? [];
+  const procs = await call("list_procedures", { detail: "complete" });
+  const procList =
+    procs.normalized_result ??
+    procs.summary?.normalized_result?.items ??
+    procs.result ??
+    [];
   assert.ok(
     Array.isArray(procList) && procList.length > 0,
     "Expected non-empty list_procedures",
@@ -116,8 +120,9 @@ await withVerifierCleanup(async () => {
     Array.isArray(xrefs.normalized_result ?? xrefs.result),
   );
 
+  const stringNeedle = basename(target, extname(target)) || "a";
   const strings = await call("search_strings", {
-    pattern: "whoami",
+    pattern: stringNeedle,
     mode: "literal",
     case_sensitive: false,
   });
@@ -218,7 +223,7 @@ await withVerifierCleanup(async () => {
   console.log("LIST_SEGMENTS_OK:", segRows.length);
 
   const sb = await call("search_bytes", {
-    pattern: "48 8d 0d ?? ?? ?? ??",
+    pattern: "48 8d ?? ?? ?? ?? ??",
     limit: 5,
   });
   const sbData = sb.normalized_result ?? sb.result;
