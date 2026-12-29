@@ -30,13 +30,7 @@ explain how a feature works, show the evidence, and build a version for your pro
 
 > **Hybrid Fork (`King4s/rea-zword`)** — Built on `rea-agents` **7.2.0** with a first-class **27-operation Zword `0.2.7` MCP provider** (`provider_id: "zword"`): shared authenticated persistent store (`REA_ZWORD_STORE_DIR` + `ZWORD_STATE_DIR`), bounded read concurrency with write barriers, full pagination, chunked `read_bytes`, fast disassembly-graph `procedure_assembly`, parallel `analyze_function` dossiers, wildcard `search_bytes`, editable annotations (`set_address_name`, `set_comment`, `set_inline_comment`, `annotate_native_function`), Windows PDB support (`ZWORD_SYMBOL_PATH`), `rea doctor` integration, and a **formally verified Fang WASM kernel** (`fang_core/zword_kernel.fg`, 106/106 VCs proved, SHA-256 certified, 1.4 KiB embedded WASM).
 >
-> **Quick start (Windows / Linux / macOS):**
->
-> ```bash
-> node scripts/setup-zword-hybrid.mjs --print-config
-> ```
->
-> See [docs/providers/zword.md](docs/providers/zword.md) for full configuration and the hybrid `rea` + direct `zword-mcp` setup.
+> **Quick start (Windows / Linux / macOS):** Run `node scripts/setup-zword-hybrid.mjs --print-config`. See `docs/providers/zword.md` for full configuration and the hybrid `rea` + direct `zword-mcp` setup.
 
 See a feature in an app that you want in your own product? Ask your agent to
 investigate it with REA. It can inspect the app without its source code,

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
 import {
@@ -23,6 +23,7 @@ import type {
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err, ok } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { sha256Hex } from "../kernel/sha256Hex.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import type {
   AnalysisClient,
@@ -238,7 +239,7 @@ export class ZwordProvider implements AnalysisProviderCandidate {
         );
       const version = match[1]!;
       const exeBytes = await readFile(config.value.command);
-      const sha256 = createHash("sha256").update(exeBytes).digest("hex");
+      const sha256 = sha256Hex(exeBytes);
       const verified = version === ZWORD_VERIFIED_VERSION;
       return ok({
         releaseVerification: {

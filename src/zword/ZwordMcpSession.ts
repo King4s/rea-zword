@@ -8,7 +8,6 @@ import { z } from "zod";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
-  AnalysisResourceConstraintError,
   AnalysisTimeoutError,
   cancelledBy,
   carriedReason,
@@ -116,19 +115,11 @@ export const zwordCommandDialect = (
       );
     }
     if (cause.reason === "output-limit")
-      return new AnalysisResourceConstraintError(
-        operation,
-        "transport",
-        `Zword ${operation} exceeded its output limit: ${cause.message}`,
-        {},
-        {
-          cause,
-          ...(captured === undefined ? {} : { capturedOutput: captured }),
-          retryable: false,
-          remediationAction:
-            "Reduce the requested output size or retry against a smaller target.",
-        },
-      );
+      return new ProviderAdapterError(ZWORD_PROVIDER_ID, operation, {
+        ...merged,
+        cause,
+        userMessage: `Zword ${operation} exceeded its output limit: ${cause.message} Reduce the requested output size or retry against a smaller target.`,
+      });
     return new ProviderAdapterError(ZWORD_PROVIDER_ID, operation, {
       ...merged,
       cause,

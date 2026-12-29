@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 
+import { errorMessage } from "../kernel/errorMessage.js";
 import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
 import type {
   DoctorProviderCheck,
@@ -160,7 +161,7 @@ export const inspectZwordProvider = async (
       ok: false,
       classification: "runtime_failure",
       code: "version_unresolved",
-      detail: `Failed to execute Zword --version: ${cause instanceof Error ? cause.message : String(cause)}`,
+      detail: `Failed to execute Zword --version: ${errorMessage(cause)}`,
       remediation: "Verify REA_ZWORD_COMMAND is executable.",
     };
   }

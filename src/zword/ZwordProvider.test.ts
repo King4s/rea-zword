@@ -21,14 +21,14 @@ import {
 } from "./ZwordProviderMetadata.js";
 import { ZwordSessionClient } from "./ZwordSessionClient.js";
 
-const SAMPLE_TARGET: BinaryTarget = {
+const SAMPLE_TARGET = {
   path: "C:\\samples\\app.exe",
   sha256: "a".repeat(64),
   kind: "executable",
   format: "pe",
   architecture: "x86_64",
   managed: false,
-} as BinaryTarget;
+} as Extract<BinaryTarget, { format: "pe" }>;
 
 const SAMPLE_PROFILE = createAnalysisProfile(
   { ...ZWORD_PROVIDER_IDENTITY, version: "0.2.7" },

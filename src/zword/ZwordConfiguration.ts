@@ -2,6 +2,7 @@ import { accessSync, constants, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 
+import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   ZWORD_COMMAND_REMEDIATION,
@@ -12,11 +13,10 @@ export const DEFAULT_ZWORD_OPERATION_TIMEOUT_MS = 120_000;
 export const DEFAULT_ZWORD_PREPARE_BUDGET_MS = 60_000;
 export const DEFAULT_ZWORD_IMPORT_TIMEOUT_MS = 60_000;
 export const MINIMUM_ZWORD_TIMEOUT_MS = 1;
-export const MAXIMUM_ZWORD_TIMEOUT_MS = 2_147_483_647;
+export const MAXIMUM_ZWORD_TIMEOUT_MS = MAX_NODE_TIMER_DELAY_MS;
 export const DEFAULT_ZWORD_CONCURRENCY = 4;
 export const MINIMUM_ZWORD_CONCURRENCY = 1;
 export const MAXIMUM_ZWORD_CONCURRENCY = 8;
-export const MAX_ZWORD_CONCURRENCY = MAXIMUM_ZWORD_CONCURRENCY;
 export const ZWORD_MAX_FUNCTION_TEXT_BYTES = 1024 * 1024;
 export const ZWORD_MAX_INVENTORY_ROWS = 65_536;
 export const ZWORD_MAX_STRING_ROWS = 65_536;

@@ -421,7 +421,3 @@ export const zwordSearchBytesSchema = z.object({
     .optional(),
   next_cursor: z.string().nullable().optional(),
 });
-
-export const safeJsonRecord = (
-  value: Readonly<Record<string, unknown>>,
-): Record<string, JsonValue> => value as Record<string, JsonValue>;
