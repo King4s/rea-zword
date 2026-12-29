@@ -130,6 +130,10 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   },
   kernelModule: { cases: ["tests/acceptance/kernelModuleCli.test.ts"] },
   kuna: { cases: ["tests/boundary/mcp/kunaCloseRetryMcp.test.ts"] },
+  zword: {
+    exempt:
+      "Local opt-in Zword provider requires a user-supplied zword/zword-mcp binary; covered by unit tests in src/zword/ZwordProvider.test.ts and real Windows E2E via scripts/verify-real-zword.mjs.",
+  },
   labviewArtifact: { cases: ["tests/boundary/cli/labviewRsrcCli.test.ts"] },
   managedStatic: { cases: ["tests/acceptance/managedCliOutput.test.ts"] },
   managedWorkflow: {

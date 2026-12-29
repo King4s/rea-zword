@@ -21,6 +21,7 @@ export const NATIVE_ANALYSIS_PROVIDER_IDS: ReadonlySet<string> = new Set([
   "ghidra",
   "ida",
   "kuna",
+  "zword",
 ]);
 
 /** Stable reasons a deep provider cannot participate in target selection. */

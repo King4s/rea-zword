@@ -105,6 +105,10 @@ import {
   KUNA_OPERATIONS,
   KUNA_PROVIDER_IDENTITY,
 } from "../kuna/KunaProviderMetadata.js";
+import {
+  ZWORD_OPERATIONS,
+  ZWORD_PROVIDER_IDENTITY,
+} from "../zword/ZwordProviderMetadata.js";
 import { MODEL_ARTIFACT_PROVIDER_IDENTITY } from "../model/ModelArtifactProviderIdentity.js";
 import { NATIVE_MACOS_PROVIDER_IDENTITY } from "../native/NativeMacosProviderIdentity.js";
 import { NATIVE_UI_PROVIDER_IDENTITY } from "../native/NativeUiProviderIdentity.js";
@@ -416,6 +420,9 @@ export const CAPABILITY_DECLARATIONS = {
   ),
   kuna: {
     providers: [providerBinding(KUNA_PROVIDER_IDENTITY, KUNA_OPERATIONS)],
+  },
+  zword: {
+    providers: [providerBinding(ZWORD_PROVIDER_IDENTITY, ZWORD_OPERATIONS)],
   },
   machoFunctionStarts: singleOperation(
     MACHO_FUNCTION_STARTS_PROVIDER,

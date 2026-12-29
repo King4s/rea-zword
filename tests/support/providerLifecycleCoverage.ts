@@ -847,6 +847,47 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     },
   },
+  zword: {
+    ownership: "process",
+    stages: {
+      launch: covered(
+        test(
+          "src/zword/ZwordProvider.test.ts",
+          "reports unavailability when REA_ZWORD_COMMAND is unset, relative, or missing sibling zword-mcp",
+        ),
+      ),
+      handshake: covered(
+        test(
+          "src/zword/ZwordProvider.test.ts",
+          "answers health and list_documents after session readiness",
+        ),
+      ),
+      operation: covered(
+        test(
+          "src/zword/ZwordProvider.test.ts",
+          "executes all 14 native operations over the Zword MCP runner",
+        ),
+      ),
+      cancel: covered(
+        test(
+          "src/zword/ZwordProvider.test.ts",
+          "cancels queued calls immediately without waiting for active work",
+        ),
+      ),
+      cleanup: covered(
+        test(
+          "src/zword/ZwordProvider.test.ts",
+          "rejects calls after close and delegates session cleanup",
+        ),
+      ),
+      retry: covered(
+        test(
+          "src/zword/ZwordProvider.test.ts",
+          "tracks pending cleanup until a retry succeeds",
+        ),
+      ),
+    },
+  },
   "mitmproxy-native-tnetstring": historicalCapture(
     covered(
       test(

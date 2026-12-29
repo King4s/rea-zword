@@ -95,6 +95,7 @@ export const UNIT_LAYERS = Object.freeze(
       "v8",
       "wasm",
       "yara",
+      "zword",
     ]),
     ...units("application", ["application"]),
     ...units("composition", ["composition"]),
@@ -458,6 +459,11 @@ export const ENTRY_FILES = Object.freeze(
       v8: ["V8CodeCacheProvider.ts", "V8CodeCacheProviderIdentity.ts"],
       wasm: ["WabtArtifactProvider.ts", "WabtRelease.ts"],
       yara: ["YaraMatchesProvider.ts", "YaraProviderIdentity.ts"],
+      zword: [
+        "ZwordProvider.ts",
+        "ZwordProviderCapabilities.ts",
+        "ZwordProviderMetadata.ts",
+      ],
     }).map(([unit, files]) => [unit, Object.freeze(files)]),
   ),
 );

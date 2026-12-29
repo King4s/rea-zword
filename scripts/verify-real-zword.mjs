@@ -1,0 +1,181 @@
+#!/usr/bin/env node
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { Client } from "@modelcontextprotocol/client";
+
+import { OwnedMcpStdioTransport } from "../dist/process/OwnedMcpStdioTransport.js";
+import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
+
+const targetPath = process.argv[2];
+const requestedProcedure = process.argv[3];
+if (!targetPath) {
+  console.error(
+    "Usage: node scripts/verify-real-zword.mjs <absolute-binary-path> [procedure-name-or-0x-address]",
+  );
+  process.exit(1);
+}
+const target = resolve(targetPath);
+const root = fileURLToPath(new URL("../", import.meta.url));
+const entry = resolve(root, "scripts", "rea.mjs");
+
+assert.ok(
+  process.env.REA_ZWORD_COMMAND,
+  "Set REA_ZWORD_COMMAND to the absolute path of zword / zword.exe",
+);
+
+const client = new Client({ name: "rea-real-zword-verifier", version: "1" });
+const transport = new OwnedMcpStdioTransport(
+  {
+    command: process.execPath,
+    arguments: [entry, "mcp"],
+    hostEnvironment: process.env,
+    cwd: root,
+    expectedCommand: null,
+  },
+  {
+    provider: "rea",
+    operation: "verify_real_zword",
+    label: "REA real Zword verifier",
+    maxFrameBytes: 32 * 1024 * 1024,
+    gracefulInputCloseMs: 2_000,
+    maxDiagnosticBytes: { stdout: 0, stderr: 16_384 },
+  },
+);
+
+const parseToolJson = (result, label) => {
+  if (result.isError === true) {
+    throw new Error(
+      `MCP tool ${label} failed: ${JSON.stringify(result.content ?? result).slice(0, 800)}`,
+    );
+  }
+  const sc = result.structuredContent;
+  if (sc && typeof sc === "object") return sc;
+  const text = result.content?.find((c) => c.type === "text")?.text;
+  return text ? JSON.parse(text) : result;
+};
+
+const call = async (name, args = {}) => {
+  const res = await client.callTool({ name, arguments: args }, undefined, {
+    timeout: 120_000,
+  });
+  return parseToolJson(res, name);
+};
+
+let opened = false;
+await withVerifierCleanup(async () => {
+  await client.connect(transport, { timeout: 60_000 });
+  const open = await call("open_binary", {
+    path: target,
+    provider_id: "zword",
+  });
+  opened = true;
+  console.log(
+    "OPEN_OK:",
+    open.analysis_provider_binding?.provider?.id ?? open.provider ?? "zword",
+  );
+
+  const procs = await call("list_procedures", {});
+  const procList = procs.normalized_result ?? procs.result ?? [];
+  assert.ok(
+    Array.isArray(procList) && procList.length > 0,
+    "Expected non-empty list_procedures",
+  );
+  console.log("PROCEDURES_COUNT:", procList.length);
+
+  const chosen = requestedProcedure ?? procList[0].address;
+  const addr = procList[0].address;
+  console.log("SELECTED_PROC:", chosen, "FIRST_ADDR:", addr);
+
+  const pseudo = await call("procedure_pseudo_code", { procedure: chosen });
+  const pseudoText = String(pseudo.normalized_result ?? pseudo.result ?? "");
+  assert.ok(pseudoText.length > 0, "Expected non-empty pseudocode");
+  console.log("PSEUDOCODE_LEN:", pseudoText.length);
+
+  const asm = await call("procedure_assembly", { procedure: chosen });
+  const asmText = String(asm.normalized_result ?? asm.result ?? "");
+  assert.ok(asmText.length > 0, "Expected non-empty assembly");
+  console.log("ASSEMBLY_LEN:", asmText.length);
+
+  const callers = await call("procedure_callers", { procedure: chosen });
+  console.log(
+    "CALLERS_OK:",
+    Array.isArray(callers.normalized_result ?? callers.result),
+  );
+
+  const callees = await call("procedure_callees", { procedure: chosen });
+  console.log(
+    "CALLEES_OK:",
+    Array.isArray(callees.normalized_result ?? callees.result),
+  );
+
+  const xrefs = await call("xrefs", { address: addr });
+  console.log(
+    "XREFS_OK:",
+    Array.isArray(xrefs.normalized_result ?? xrefs.result),
+  );
+
+  const strings = await call("search_strings", {
+    pattern: "whoami",
+    mode: "literal",
+    case_sensitive: false,
+  });
+  const strRows =
+    strings.normalized_result ??
+    strings.summary?.normalized_result?.items ??
+    strings.result?.strings ??
+    strings.result?.matches ??
+    strings.result ??
+    [];
+  const hasSummary = Boolean(
+    strings.summary?.normalized_result?.parent_evidence_id,
+  );
+  assert.ok(
+    (Array.isArray(strRows) && strRows.length > 0) || hasSummary,
+    "Expected non-empty search_strings or retained summary Evidence",
+  );
+  console.log(
+    "STRINGS_MATCHED:",
+    Array.isArray(strRows) && strRows.length > 0
+      ? strRows.length
+      : `summary(${strings.summary?.normalized_result?.parent_evidence_id})`,
+  );
+
+  const bytes = await call("read_bytes", { address: addr, length: 16 });
+  const byteData = bytes.normalized_result ?? bytes.result;
+  assert.ok(byteData?.returned_bytes > 0, "Expected bytes returned");
+  console.log(
+    "READ_BYTES_RETURNED:",
+    byteData.returned_bytes,
+    "HEX:",
+    byteData.bytes_hex,
+  );
+
+  const dossier = await call("analyze_function", {
+    procedure: chosen,
+    detail: "complete",
+  });
+  const dossierData =
+    dossier.normalized_result ??
+    dossier.summary?.normalized_result ??
+    dossier.result;
+  assert.ok(dossierData?.pseudocode, "Expected dossier pseudocode");
+  console.log(
+    "ANALYZE_FUNCTION_OK: blocks=",
+    dossierData.basic_blocks?.length ?? 0,
+  );
+}, [
+  async () => {
+    if (opened) {
+      await call("close_binary", {}).catch(() => undefined);
+    }
+  },
+  async () => {
+    await client.close().catch(() => undefined);
+  },
+  async () => {
+    await transport.close().catch(() => undefined);
+  },
+]);
+console.log("VERIFY_REAL_ZWORD_PASSED");
