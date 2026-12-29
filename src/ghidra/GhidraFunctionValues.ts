@@ -373,6 +373,11 @@ const ghidraInstruction = nativeInstructionSchema
 const resultSchemas = {
   annotate_native_function: nativeFunctionAnnotationsSchema.safeExtend({
     dossier: ghidraFunctionDossier,
+    effects: z.strictObject({
+      scope: z.literal("session-analysis-database"),
+      source_bytes_modified: z.literal(false),
+      persists_after_close: z.literal(false),
+    }),
   }),
   analyze_function: ghidraFunctionDossier,
   procedure_assembly: z.string(),
