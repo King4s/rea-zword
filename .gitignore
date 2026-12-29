@@ -38,6 +38,7 @@ coverage/
 reports/mutation/
 .vitest/
 .vitest-reports/
+.fang-cache/
 test-results.xml
 test-timings.json
 .turbo/
