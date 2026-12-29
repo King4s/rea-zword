@@ -261,11 +261,11 @@ export const executeZwordSearchBytes = async (
     for (const hit of parsed.data.hits ?? []) {
       const addr = normalizeZwordAddress(hit.address) ?? hit.address;
       const seg =
-        hit.section ??
         segRes.value.segments.find((s) => {
           if (!addr.startsWith("0x") || !s.start.startsWith("0x")) return false;
           return addressInRange(BigInt(addr), BigInt(s.start), BigInt(s.end));
         })?.name ??
+        hit.section ??
         blocks[0]?.segment ??
         "unknown";
       matches.push({
