@@ -17,6 +17,7 @@ import {
   zwordXrefsSchema,
 } from "./ZwordMappers.js";
 import { ZWORD_PROVIDER_ID } from "./ZwordProviderMetadata.js";
+import { boundedPageLimit, paginationShouldAdvance } from "./zwordKernel.js";
 
 const DEFAULT_CALL_BUDGET_MS = 20_000;
 const DATA_REFS_BLOCK_PAGE = 16;
@@ -64,13 +65,22 @@ export const fetchZwordEdgeList = async (
   let truncated = false;
   let lastReply: Record<string, JsonValue> = {};
   for (;;) {
+    const pageLimit = boundedPageLimit(
+      items.length,
+      ZWORD_MAX_REFERENCE_ROWS,
+      ZWORD_PAGE_LIMIT,
+    );
+    if (pageLimit === 0) {
+      truncated = true;
+      break;
+    }
     const reply = await ctx.runner.callTool(
       operation,
       toolName,
       {
         address,
         offset,
-        limit: ZWORD_PAGE_LIMIT,
+        limit: pageLimit,
         budget_ms: DEFAULT_CALL_BUDGET_MS,
       },
       { signal },
@@ -94,12 +104,25 @@ export const fetchZwordEdgeList = async (
       }
     }
     for (const row of rows) items.push(row);
-    if (next === null || next <= offset) break;
-    if (items.length >= ZWORD_MAX_REFERENCE_ROWS) {
-      truncated = true;
+    if (
+      !paginationShouldAdvance(
+        offset,
+        next !== null,
+        next ?? 0,
+        items.length,
+        ZWORD_MAX_REFERENCE_ROWS,
+      )
+    ) {
+      if (
+        next !== null &&
+        next > offset &&
+        items.length >= ZWORD_MAX_REFERENCE_ROWS
+      ) {
+        truncated = true;
+      }
       break;
     }
-    offset = next;
+    offset = next!;
   }
   return ok({ items, status, truncated, lastReply });
 };
@@ -126,13 +149,22 @@ export const fetchZwordXrefsPaged = async (
   let truncated = false;
   let lastReply: Record<string, JsonValue> = {};
   for (;;) {
+    const pageLimit = boundedPageLimit(
+      refs.length,
+      ZWORD_MAX_REFERENCE_ROWS,
+      ZWORD_PAGE_LIMIT,
+    );
+    if (pageLimit === 0) {
+      truncated = true;
+      break;
+    }
     const reply = await ctx.runner.callTool(
       operation,
       "xrefs",
       {
         address,
         offset,
-        limit: ZWORD_PAGE_LIMIT,
+        limit: pageLimit,
         budget_ms: DEFAULT_CALL_BUDGET_MS,
       },
       { signal },
@@ -150,12 +182,25 @@ export const fetchZwordXrefsPaged = async (
     status = parsed.data.status;
     for (const ref of parsed.data.references ?? []) refs.push(ref);
     const next = parsed.data.next_offset ?? null;
-    if (next === null || next <= offset) break;
-    if (refs.length >= ZWORD_MAX_REFERENCE_ROWS) {
-      truncated = true;
+    if (
+      !paginationShouldAdvance(
+        offset,
+        next !== null,
+        next ?? 0,
+        refs.length,
+        ZWORD_MAX_REFERENCE_ROWS,
+      )
+    ) {
+      if (
+        next !== null &&
+        next > offset &&
+        refs.length >= ZWORD_MAX_REFERENCE_ROWS
+      ) {
+        truncated = true;
+      }
       break;
     }
-    offset = next;
+    offset = next!;
   }
   return ok({ refs, status, truncated, lastReply });
 };
@@ -171,6 +216,12 @@ export const fetchZwordFunctionDataRefs = async (
   const refs: ZwordDataRefItem[] = [];
   let offset = 0;
   while (refs.length < ZWORD_MAX_REFERENCE_ROWS) {
+    const pageLimit = boundedPageLimit(
+      refs.length,
+      ZWORD_MAX_REFERENCE_ROWS,
+      DATA_REFS_BLOCK_PAGE,
+    );
+    if (pageLimit === 0) break;
     const reply = await ctx.runner.callTool(
       operation,
       "read_function_data_references",
@@ -178,7 +229,7 @@ export const fetchZwordFunctionDataRefs = async (
         address,
         graph_artifact_id: graphArtifactId,
         offset,
-        limit: DATA_REFS_BLOCK_PAGE,
+        limit: pageLimit,
       },
       { signal },
     );
@@ -189,8 +240,17 @@ export const fetchZwordFunctionDataRefs = async (
       for (const ref of block.references ?? []) refs.push(ref);
     }
     const next = parsed.data.next_offset ?? null;
-    if (next === null || next <= offset) break;
-    offset = next;
+    if (
+      !paginationShouldAdvance(
+        offset,
+        next !== null,
+        next ?? 0,
+        refs.length,
+        ZWORD_MAX_REFERENCE_ROWS,
+      )
+    )
+      break;
+    offset = next!;
   }
   return ok(refs);
 };

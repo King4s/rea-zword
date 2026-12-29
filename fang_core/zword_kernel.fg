@@ -1,0 +1,443 @@
+// Formally verified deterministic kernel for the REA + Zword hybrid provider.
+// Covers: RW-barrier concurrency state machine, 64-bit address/segment/chunk
+// arithmetic, pagination & protocol cap guards, and allocation-free hex /
+// byte-pattern validators.
+
+pub const MAX_ZWORD_CONCURRENCY: u64 = 8;
+pub const MAX_U64: u64 = 18446744073709551615;
+pub const ZWORD_READ_BYTES_CHUNK_MAX: u64 = 4096;
+
+// ---------------------------------------------------------------------------
+// 1. Concurrency & RW-Barrier State Machine
+// ---------------------------------------------------------------------------
+
+#[pure]
+#[total]
+#[no_alloc]
+#[no_recursion]
+pub fn rw_can_dispatch_reader(
+    active_count: u64,
+    active_exclusive: bool,
+    max_concurrency: u64,
+) -> bool
+    requires {
+        max_concurrency >= 1
+            && max_concurrency <= 8
+            && active_count <= max_concurrency
+            && (!active_exclusive || active_count == 1)
+    }
+    ensures { result == (!active_exclusive && active_count < max_concurrency) }
+{
+    !active_exclusive && active_count < max_concurrency
+}
+
+#[pure]
+#[total]
+#[no_alloc]
+#[no_recursion]
+pub fn rw_can_dispatch_writer(
+    active_count: u64,
+    active_exclusive: bool,
+    max_concurrency: u64,
+) -> bool
+    requires {
+        max_concurrency >= 1
+            && max_concurrency <= 8
+            && active_count <= max_concurrency
+            && (!active_exclusive || active_count == 1)
+    }
+    ensures { result == (!active_exclusive && active_count == 0) }
+{
+    !active_exclusive && active_count == 0
+}
+
+#[pure]
+#[total]
+#[no_alloc]
+#[no_recursion]
+pub fn rw_start_reader(
+    active_count: u64,
+    active_exclusive: bool,
+    max_concurrency: u64,
+) -> u64
+    requires {
+        max_concurrency >= 1
+            && max_concurrency <= 8
+            && !active_exclusive
+            && active_count < max_concurrency
+    }
+    ensures { result == active_count + 1 && result <= max_concurrency && result >= 1 }
+{
+    active_count + 1
+}
+
+#[pure]
+#[total]
+#[no_alloc]
+#[no_recursion]
+pub fn rw_start_writer(active_count: u64, active_exclusive: bool) -> u64
+    requires { !active_exclusive && active_count == 0 }
+    ensures { result == 1 }
+{
+    1
+}
+
+#[pure]
+#[total]
+#[no_alloc]
+#[no_recursion]
+pub fn rw_finish(active_count: u64, active_exclusive: bool) -> u64
+    requires { active_count >= 1 && (!active_exclusive || active_count == 1) }
+    ensures { result == active_count - 1 && (!active_exclusive || result == 0) }
+{
+    active_count - 1
+}
+
+// ---------------------------------------------------------------------------
+// 2. 64-bit Virtual Address, Segment & Chunk Arithmetic
+// ---------------------------------------------------------------------------
+
+#[pure]
+#[total]
+#[no_alloc]
+#[no_recursion]
+pub fn segment_end_inclusive(start: u64, size: u64) -> u64
+    ensures { result >= start }
+{
+    if size == 0 {
+        start
+    } else {
+        let delta: u64 = size - 1;
+        let max_delta: u64 = MAX_U64 - start;
+        if delta <= max_delta {
+            start + delta
+        } else {
+            MAX_U64
+        }
+    }
+}
+
+#[pure]
+#[total]
+#[no_alloc]
+#[no_recursion]
+pub fn address_in_range(addr: u64, start: u64, end_inclusive: u64) -> bool
+    requires { start <= end_inclusive }
+    ensures { result == (addr >= start && addr <= end_inclusive) }
+{
+    addr >= start && addr <= end_inclusive
+}
+
+#[pure]
+#[total]
+#[no_alloc]
+#[no_recursion]
+pub fn procedure_byte_length(start: u64, end: u64) -> u64
+    ensures { (end > start && result == end - start) || (end <= start && result == 0) }
+{
+    if end > start {
+        end - start
+    } else {
+        0
+    }
+}
+
+#[pure]
+#[total]
+#[no_alloc]
+#[no_recursion]
+pub fn read_bytes_chunk_len(remaining: u64) -> u64
+    requires { remaining >= 1 }
+    ensures { result >= 1 && result <= 4096 && result <= remaining }
+{
+    if remaining <= ZWORD_READ_BYTES_CHUNK_MAX {
+        remaining
+    } else {
+        ZWORD_READ_BYTES_CHUNK_MAX
+    }
+}
+
+#[pure]
+#[total]
+#[no_alloc]
+#[no_recursion]
+pub fn read_bytes_next_addr(addr: u64, advance: u64) -> u64
+    requires { advance <= MAX_U64 - addr }
+    ensures { result == addr + advance && result >= addr }
+{
+    addr + advance
+}
+
+// ---------------------------------------------------------------------------
+// 3. Pagination & Protocol Cap Guard
+// ---------------------------------------------------------------------------
+
+#[pure]
+#[total]
+#[no_alloc]
+#[no_recursion]
+pub fn bounded_page_limit(collected: u64, target_limit: u64, protocol_cap: u64) -> u64
+    requires { protocol_cap >= 1 && protocol_cap <= 1024 && target_limit >= 1 }
+    ensures {
+        result <= protocol_cap
+            && (
+                (collected >= target_limit && result == 0)
+                    || (collected < target_limit && result >= 1 && result <= target_limit - collected)
+            )
+    }
+{
+    if collected >= target_limit {
+        0
+    } else {
+        let remaining: u64 = target_limit - collected;
+        if remaining <= protocol_cap {
+            remaining
+        } else {
+            protocol_cap
+        }
+    }
+}
+
+#[pure]
+#[total]
+#[no_alloc]
+#[no_recursion]
+pub fn pagination_should_advance(
+    current_offset: u64,
+    has_next: bool,
+    next_offset: u64,
+    collected: u64,
+    max_items: u64,
+) -> bool
+    ensures { result == (has_next && next_offset > current_offset && collected < max_items) }
+{
+    has_next && next_offset > current_offset && collected < max_items
+}
+
+// ---------------------------------------------------------------------------
+// 4. Allocation-Free Hex Address & Byte-Pattern Validators
+// ---------------------------------------------------------------------------
+
+#[pure]
+#[total]
+#[no_alloc]
+#[no_recursion]
+fn is_hex_digit(b: u8) -> bool
+    ensures {
+        result == (
+            (b >= b'0' && b <= b'9')
+                || (b >= b'a' && b <= b'f')
+                || (b >= b'A' && b <= b'F')
+        )
+    }
+{
+    (b >= b'0' && b <= b'9')
+        || (b >= b'a' && b <= b'f')
+        || (b >= b'A' && b <= b'F')
+}
+
+#[pure]
+#[total]
+#[no_alloc]
+#[no_recursion]
+fn is_ascii_ws(b: u8) -> bool
+    ensures { result == (b == b' ' || b == b'\t' || b == b'\r' || b == b'\n') }
+{
+    b == b' ' || b == b'\t' || b == b'\r' || b == b'\n'
+}
+
+#[pure]
+#[total]
+#[no_alloc]
+#[no_recursion]
+pub fn is_valid_hex_address(buf: &[u8]) -> bool
+    requires { buf.len() <= 64 }
+    ensures { !result || buf.len() >= 3 }
+{
+    let n: usize = buf.len();
+    let mut start: usize = 0;
+    while start < n && is_ascii_ws(buf[start])
+        invariant { start <= n }
+        decreases { n - start }
+    {
+        start = start + 1;
+    }
+
+    let mut end: usize = n;
+    while end > start && is_ascii_ws(buf[end - 1])
+        invariant { end >= start && end <= n }
+        decreases { end - start }
+    {
+        end = end - 1;
+    }
+
+    let trimmed: usize = end - start;
+    if trimmed < 3 || trimmed > 18 {
+        false
+    } else if buf[start] != b'0' || (buf[start + 1] != b'x' && buf[start + 1] != b'X') {
+        false
+    } else {
+        let mut i: usize = start + 2;
+        let mut ok_digits: bool = true;
+        while i < end
+            invariant { i >= start + 2 && i <= end && end <= n }
+            decreases { end - i }
+        {
+            if !is_hex_digit(buf[i]) {
+                ok_digits = false;
+            }
+            i = i + 1;
+        }
+        ok_digits
+    }
+}
+
+#[pure]
+#[total]
+#[no_alloc]
+#[no_recursion]
+pub fn validate_byte_pattern(buf: &[u8]) -> u64
+    requires { buf.len() <= 4096 }
+    ensures { result <= buf.len() as u64 }
+{
+    let n: usize = buf.len();
+    let mut i: usize = 0;
+    let mut tokens: u64 = 0;
+    let mut invalid: bool = false;
+
+    while i < n
+        invariant { i <= n && tokens <= i as u64 }
+        decreases { n - i }
+    {
+        if is_ascii_ws(buf[i]) {
+            i = i + 1;
+        } else {
+            let tok_start: usize = i;
+            i = i + 1;
+            while i < n && !is_ascii_ws(buf[i])
+                invariant { i > tok_start && i <= n }
+                decreases { n - i }
+            {
+                i = i + 1;
+            }
+            let tok_len: usize = i - tok_start;
+            if tok_len != 2 {
+                invalid = true;
+            } else {
+                let b0: u8 = buf[tok_start];
+                let b1: u8 = buf[tok_start + 1];
+                let is_wild: bool = b0 == b'?' && b1 == b'?';
+                let is_hex: bool = is_hex_digit(b0) && is_hex_digit(b1);
+                if is_wild || is_hex {
+                    tokens = tokens + 1;
+                } else {
+                    invalid = true;
+                }
+            }
+        }
+    }
+
+    if invalid {
+        0
+    } else {
+        tokens
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Unit & Property Tests
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_rw_barrier_transitions() {
+    assert!(rw_can_dispatch_reader(0, false, 4));
+    assert!(rw_can_dispatch_reader(3, false, 4));
+    assert!(!rw_can_dispatch_reader(4, false, 4));
+    assert!(!rw_can_dispatch_reader(1, true, 4));
+
+    assert!(rw_can_dispatch_writer(0, false, 4));
+    assert!(!rw_can_dispatch_writer(1, false, 4));
+    assert!(!rw_can_dispatch_writer(1, true, 4));
+
+    assert_eq!(rw_start_reader(0, false, 4), 1);
+    assert_eq!(rw_start_reader(3, false, 4), 4);
+    assert_eq!(rw_start_writer(0, false), 1);
+    assert_eq!(rw_finish(1, true), 0);
+    assert_eq!(rw_finish(3, false), 2);
+}
+
+#[test]
+fn test_address_and_chunk_math() {
+    assert_eq!(segment_end_inclusive(0x1000, 0), 0x1000);
+    assert_eq!(segment_end_inclusive(0x1000, 16), 0x100f);
+    assert_eq!(segment_end_inclusive(MAX_U64 - 2, 16), MAX_U64);
+    assert!(address_in_range(0x1005, 0x1000, 0x100f));
+    assert!(!address_in_range(0x1010, 0x1000, 0x100f));
+    assert_eq!(procedure_byte_length(0x1000, 0x1020), 32);
+    assert_eq!(procedure_byte_length(0x1020, 0x1000), 0);
+    assert_eq!(read_bytes_chunk_len(5000), 4096);
+    assert_eq!(read_bytes_chunk_len(904), 904);
+    assert_eq!(read_bytes_next_addr(0x1000, 4096), 0x2000);
+}
+
+#[test]
+fn test_pagination_guards() {
+    assert_eq!(bounded_page_limit(0, 4096, 16), 16);
+    assert_eq!(bounded_page_limit(10, 15, 16), 5);
+    assert_eq!(bounded_page_limit(15, 15, 16), 0);
+    assert_eq!(bounded_page_limit(20, 15, 16), 0);
+
+    assert!(pagination_should_advance(0, true, 16, 16, 4096));
+    assert!(!pagination_should_advance(16, true, 16, 16, 4096));
+    assert!(!pagination_should_advance(16, true, 8, 16, 4096));
+    assert!(!pagination_should_advance(0, false, 16, 16, 4096));
+    assert!(!pagination_should_advance(0, true, 16, 4096, 4096));
+}
+
+#[test]
+fn test_hex_and_byte_pattern_validators() {
+    assert!(is_valid_hex_address(b"0x0"));
+    assert!(is_valid_hex_address(b"  0x140001010\n"));
+    assert!(is_valid_hex_address(b"0XABCDEF0123456789"));
+    assert!(!is_valid_hex_address(b""));
+    assert!(!is_valid_hex_address(b"0x"));
+    assert!(!is_valid_hex_address(b"140001010"));
+    assert!(!is_valid_hex_address(b"0x12345678901234567"));
+    assert!(!is_valid_hex_address(b"0xzz"));
+
+    assert_eq!(validate_byte_pattern(b"48 8d 0d ?? ?? ?? ??"), 7);
+    assert_eq!(validate_byte_pattern(b"  AA\tbb\n?? "), 3);
+    assert_eq!(validate_byte_pattern(b""), 0);
+    assert_eq!(validate_byte_pattern(b"   "), 0);
+    assert_eq!(validate_byte_pattern(b"48 8"), 0);
+    assert_eq!(validate_byte_pattern(b"48 ?d"), 0);
+    assert_eq!(validate_byte_pattern(b"48 zz"), 0);
+    assert_eq!(validate_byte_pattern(b"488d"), 0);
+}
+
+#[prop_test]
+fn prop_segment_end_monotonic(start: u64, size: u64) {
+    let end: u64 = segment_end_inclusive(start, size);
+    assert!(end >= start);
+}
+
+#[prop_test]
+fn prop_read_bytes_chunk_bounded(remaining: u64)
+    requires { remaining >= 1 }
+{
+    let chunk: u64 = read_bytes_chunk_len(remaining);
+    assert!(chunk >= 1 && chunk <= 4096 && chunk <= remaining);
+}
+
+#[prop_test]
+fn prop_bounded_page_limit_caps(collected: u64, target_limit: u64, protocol_cap: u64)
+    requires { protocol_cap >= 1 && protocol_cap <= 1024 && target_limit >= 1 }
+{
+    let lim: u64 = bounded_page_limit(collected, target_limit, protocol_cap);
+    assert!(lim <= protocol_cap);
+    if collected >= target_limit {
+        assert_eq!(lim, 0);
+    } else {
+        assert!(lim >= 1 && lim <= target_limit - collected);
+    }
+}

@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { FunctionDossier } from "../domain/native/functionDossier.js";
 import type { RelationshipCoverage } from "../domain/relationshipCoverage.js";
+import { isValidHexAddress } from "./zwordKernel.js";
 
 export const zwordAddressString = (raw: string | number | bigint): string => {
   const value = typeof raw === "bigint" ? raw : BigInt(raw);
@@ -12,7 +13,7 @@ export const zwordAddressString = (raw: string | number | bigint): string => {
 export const normalizeZwordAddress = (raw: unknown): string | undefined => {
   if (typeof raw !== "string") return undefined;
   const trimmed = raw.trim();
-  if (!/^0x[0-9a-f]{1,16}$/iu.test(trimmed)) return undefined;
+  if (!isValidHexAddress(trimmed)) return undefined;
   return `0x${BigInt(trimmed).toString(16)}`;
 };
 

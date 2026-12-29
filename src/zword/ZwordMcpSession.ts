@@ -44,6 +44,13 @@ import {
   ZWORD_MAX_MCP_FRAME_BYTES,
   type ZwordConfiguration,
 } from "./ZwordConfiguration.js";
+import {
+  rwCanDispatchReader,
+  rwCanDispatchWriter,
+  rwFinish,
+  rwStartReader,
+  rwStartWriter,
+} from "./zwordKernel.js";
 import { ZWORD_PROVIDER_ID } from "./ZwordProviderMetadata.js";
 
 const STDERR_TAIL_BYTES = 16_384;
@@ -535,25 +542,49 @@ export class ZwordMcpSession implements ZwordMcpRunner {
   }
 
   #drain(): void {
-    while (this.#queue.length > 0 && !this.#activeExclusive) {
+    while (this.#queue.length > 0) {
       const next = this.#queue[0]!;
       if (next.exclusive) {
-        if (this.#activeCount > 0) return;
+        if (
+          !rwCanDispatchWriter(
+            this.#activeCount,
+            this.#activeExclusive,
+            this.config.maxConcurrency,
+          )
+        )
+          return;
         this.#queue.shift();
+        this.#activeCount = rwStartWriter(
+          this.#activeCount,
+          this.#activeExclusive,
+        );
         this.#activeExclusive = true;
-        this.#activeCount += 1;
         void next.run().finally(() => {
+          this.#activeCount = rwFinish(
+            this.#activeCount,
+            this.#activeExclusive,
+          );
           this.#activeExclusive = false;
-          this.#activeCount -= 1;
           this.#drain();
         });
         return;
       }
-      if (this.#activeCount >= this.config.maxConcurrency) return;
+      if (
+        !rwCanDispatchReader(
+          this.#activeCount,
+          this.#activeExclusive,
+          this.config.maxConcurrency,
+        )
+      )
+        return;
       this.#queue.shift();
-      this.#activeCount += 1;
+      this.#activeCount = rwStartReader(
+        this.#activeCount,
+        this.#activeExclusive,
+        this.config.maxConcurrency,
+      );
       void next.run().finally(() => {
-        this.#activeCount -= 1;
+        this.#activeCount = rwFinish(this.#activeCount, false);
         this.#drain();
       });
     }

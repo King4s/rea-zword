@@ -24,6 +24,13 @@ import {
 } from "./ZwordMappers.js";
 import { ZWORD_PROVIDER_ID } from "./ZwordProviderMetadata.js";
 import { loadZwordStrings } from "./ZwordStringsOps.js";
+import {
+  addressInRange,
+  boundedPageLimit,
+  procedureByteLength,
+  segmentEndInclusive,
+  validateBytePattern,
+} from "./zwordKernel.js";
 
 const DEFAULT_CALL_BUDGET_MS = 20_000;
 
@@ -77,7 +84,7 @@ const fetchImageSegments = async (
     const size = seg.memory_size ?? seg.file_size ?? 0;
     const end =
       start.startsWith("0x") && size > 0
-        ? zwordAddressString(BigInt(start) + BigInt(size) - 1n)
+        ? zwordAddressString(segmentEndInclusive(BigInt(start), BigInt(size)))
         : start;
     return {
       name: seg.name,
@@ -179,6 +186,13 @@ export const executeZwordSearchBytes = async (
         userMessage: "search_bytes requires a non-empty hex pattern string.",
       }),
     );
+  if (pattern.length <= 4096 && validateBytePattern(pattern) === 0)
+    return err(
+      new AnalysisInputError("search_bytes", {
+        userMessage:
+          "search_bytes pattern must contain space-separated hex byte pairs or ?? wildcards.",
+      }),
+    );
   const rawLimit = Number(
     parameters.max_matches ?? parameters.limit ?? MAX_BYTE_SEARCH_MATCHES,
   );
@@ -220,7 +234,8 @@ export const executeZwordSearchBytes = async (
       : null;
   let nextCursor: string | null = null;
   while (matches.length < limit) {
-    const pageLimit = Math.min(128, limit - matches.length);
+    const pageLimit = boundedPageLimit(matches.length, limit, 128);
+    if (pageLimit === 0) break;
     const reply = await ctx.runner.callTool(
       "search_bytes",
       "search_bytes",
@@ -249,8 +264,7 @@ export const executeZwordSearchBytes = async (
         hit.section ??
         segRes.value.segments.find((s) => {
           if (!addr.startsWith("0x") || !s.start.startsWith("0x")) return false;
-          const a = BigInt(addr);
-          return a >= BigInt(s.start) && a <= BigInt(s.end);
+          return addressInRange(BigInt(addr), BigInt(s.start), BigInt(s.end));
         })?.name ??
         blocks[0]?.segment ??
         "unknown";
@@ -375,8 +389,7 @@ export const executeZwordResolveContainingProcedure = async (
     segRes.ok &&
     segRes.value.segments.some((s) => {
       if (!s.start.startsWith("0x")) return false;
-      const a = BigInt(address);
-      return a >= BigInt(s.start) && a <= BigInt(s.end);
+      return addressInRange(BigInt(address), BigInt(s.start), BigInt(s.end));
     });
   const resolution = containingProcedureResolutionSchema.parse({
     query_address: address,
@@ -409,7 +422,7 @@ export const executeZwordProcedureInfo = async (
   const end = resolved.value.end;
   const length =
     end !== null && end.startsWith("0x") && addr.startsWith("0x")
-      ? Math.max(0, Number(BigInt(end) - BigInt(addr)))
+      ? Number(procedureByteLength(BigInt(addr), BigInt(end)))
       : 0;
   let basicBlockCount = 0;
   const analyzeReply = await ctx.runner.callTool(

@@ -26,6 +26,7 @@ import {
   type ZwordStringRow,
 } from "./ZwordMappers.js";
 import { ZWORD_PROVIDER_ID } from "./ZwordProviderMetadata.js";
+import { boundedPageLimit, paginationShouldAdvance } from "./zwordKernel.js";
 
 export const loadZwordStrings = async (
   ctx: ZwordOpsContext,
@@ -47,10 +48,16 @@ export const loadZwordStrings = async (
   let offset = 0;
   let omittedUnmapped = 0;
   while (rows.length < ZWORD_MAX_STRING_ROWS) {
+    const pageLimit = boundedPageLimit(
+      rows.length,
+      ZWORD_MAX_STRING_ROWS,
+      ZWORD_PAGE_LIMIT,
+    );
+    if (pageLimit === 0) break;
     const reply = await ctx.runner.callTool(
       operation,
       "search_strings",
-      { offset, limit: ZWORD_PAGE_LIMIT },
+      { offset, limit: pageLimit },
       { signal },
     );
     if (!reply.ok) return reply;
@@ -68,8 +75,17 @@ export const loadZwordStrings = async (
       else rows.push(mapped);
     }
     const next = parsed.data.next_offset ?? null;
-    if (next === null || next <= offset) break;
-    offset = next;
+    if (
+      !paginationShouldAdvance(
+        offset,
+        next !== null,
+        next ?? 0,
+        rows.length,
+        ZWORD_MAX_STRING_ROWS,
+      )
+    )
+      break;
+    offset = next!;
   }
   if (omittedUnmapped > 0)
     limitations.push(

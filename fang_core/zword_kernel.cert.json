@@ -1,0 +1,152 @@
+{
+  "schema": "fang.proof-certificate/v1",
+  "compiler_version": "2026.12.29+1223",
+  "solver": "builtin",
+  "verified": true,
+  "proved_vcs": 106,
+  "failed_vcs": 0,
+  "unknown_vcs": 0,
+  "entry": "fang_core/zword_kernel.fg",
+  "files": [
+    {
+      "path": "fang_core/zword_kernel.fg",
+      "sha256": "d0ce16dcabbf024c7dd427335c97a5432cc33460ff569d6fb15409b45ba02a21"
+    }
+  ],
+  "functions": [
+    {
+      "name": "rw_can_dispatch_reader",
+      "status": "verified",
+      "requires": 1,
+      "ensures": 1
+    },
+    {
+      "name": "rw_can_dispatch_writer",
+      "status": "verified",
+      "requires": 1,
+      "ensures": 1
+    },
+    {
+      "name": "rw_start_reader",
+      "status": "verified",
+      "requires": 1,
+      "ensures": 1
+    },
+    {
+      "name": "rw_start_writer",
+      "status": "verified",
+      "requires": 1,
+      "ensures": 1
+    },
+    { "name": "rw_finish", "status": "verified", "requires": 1, "ensures": 1 },
+    {
+      "name": "segment_end_inclusive",
+      "status": "verified",
+      "requires": 0,
+      "ensures": 1
+    },
+    {
+      "name": "address_in_range",
+      "status": "verified",
+      "requires": 1,
+      "ensures": 1
+    },
+    {
+      "name": "procedure_byte_length",
+      "status": "verified",
+      "requires": 0,
+      "ensures": 1
+    },
+    {
+      "name": "read_bytes_chunk_len",
+      "status": "verified",
+      "requires": 1,
+      "ensures": 1
+    },
+    {
+      "name": "read_bytes_next_addr",
+      "status": "verified",
+      "requires": 1,
+      "ensures": 1
+    },
+    {
+      "name": "bounded_page_limit",
+      "status": "verified",
+      "requires": 1,
+      "ensures": 1
+    },
+    {
+      "name": "pagination_should_advance",
+      "status": "verified",
+      "requires": 0,
+      "ensures": 1
+    },
+    {
+      "name": "is_hex_digit",
+      "status": "verified",
+      "requires": 0,
+      "ensures": 1
+    },
+    {
+      "name": "is_ascii_ws",
+      "status": "verified",
+      "requires": 0,
+      "ensures": 1
+    },
+    {
+      "name": "is_valid_hex_address",
+      "status": "verified",
+      "requires": 1,
+      "ensures": 1
+    },
+    {
+      "name": "validate_byte_pattern",
+      "status": "verified",
+      "requires": 1,
+      "ensures": 1
+    },
+    {
+      "name": "test_rw_barrier_transitions",
+      "status": "verified",
+      "requires": 0,
+      "ensures": 0
+    },
+    {
+      "name": "test_address_and_chunk_math",
+      "status": "verified",
+      "requires": 0,
+      "ensures": 0
+    },
+    {
+      "name": "test_pagination_guards",
+      "status": "verified",
+      "requires": 0,
+      "ensures": 0
+    },
+    {
+      "name": "test_hex_and_byte_pattern_validators",
+      "status": "verified",
+      "requires": 0,
+      "ensures": 0
+    },
+    {
+      "name": "prop_segment_end_monotonic",
+      "status": "unproved",
+      "requires": 0,
+      "ensures": 0
+    },
+    {
+      "name": "prop_read_bytes_chunk_bounded",
+      "status": "unproved",
+      "requires": 1,
+      "ensures": 0
+    },
+    {
+      "name": "prop_bounded_page_limit_caps",
+      "status": "unproved",
+      "requires": 1,
+      "ensures": 0
+    }
+  ],
+  "bundle_sha256": "4b7392d3cec36f0cc9eddba621d75cfb08db0fa0b5bcfa72a1fa771d27c8f46b"
+}

@@ -48,6 +48,23 @@ Then configure `REA_ZWORD_STORE_DIR=C:/path/to/zword-data/store` and `ZWORD_STAT
 - **Editable annotations** (persisted in `REA_ZWORD_STORE_DIR`): `set_address_name`, `comment`, `set_comment`, `inline_comment`, `set_inline_comment`, `annotate_native_function` (`name`, `comment`, `inline_comment`; use Ghidra or direct `zword-mcp apply_type` for C prototypes)
 - **Health checks**: `rea doctor` verifies `installation`, `version`, `store`, `state`, and `symbols` via `ZwordDoctor.ts`.
 
+## Formally verified Fang kernel
+
+Deterministic core invariants live in [`fang_core/zword_kernel.fg`](../../fang_core/zword_kernel.fg) and compile to a 1.4 KiB zero-dependency WASM module embedded in `src/zword/zwordKernelWasm.ts` (wrapped by `src/zword/zwordKernel.ts`):
+
+- **RW-barrier concurrency state machine** (`rw_can_dispatch_reader`, `rw_can_dispatch_writer`, `rw_start_reader`, `rw_start_writer`, `rw_finish`) used by `ZwordMcpSession.#drain()`.
+- **64-bit address, segment & chunk math** (`segment_end_inclusive`, `address_in_range`, `procedure_byte_length`, `read_bytes_chunk_len`, `read_bytes_next_addr`) with saturation and overflow proofs.
+- **Pagination & protocol cap guards** (`bounded_page_limit`, `pagination_should_advance`) enforcing Zword's hard page caps and strict forward progress.
+- **Allocation-free hex address & byte-pattern validators** (`is_valid_hex_address`, `validate_byte_pattern`).
+
+All 14 exported functions carry `#[pure]`, `#[total]`, `#[no_alloc]`, and `#[no_recursion]` proofs (106/106 VCs proved, `fang audit --strict` clean, SHA-256 certificate in [`fang_core/zword_kernel.cert.json`](../../fang_core/zword_kernel.cert.json)). Rebuild and re-certify with:
+
+```bash
+node scripts/build-zword-fang-kernel.mjs
+```
+
+`src/zword/zwordKernel.test.ts` runs in CI on Linux and Windows to verify both WASM behavior and SHA-256 agreement between `zword_kernel.fg`, `zword_kernel.cert.json`, and the embedded WASM module.
+
 ## Hybrid workflow
 
 Pair this provider with a direct `zword-mcp` server pointing at the same `REA_ZWORD_STORE_DIR` and `ZWORD_STATE_DIR` to unlock Zword-exclusive tools with zero re-import: `emulate_function`, `emulate_until`, `search_instructions`, `search_constants`, `caller_args`, `value_origin`, `value_uses`, `list_classes`/`read_class`, `start_sweep`, Apple IPSW/dyld/kernelcache tools, console packages, and DEX/CIL/JVM/WASM decompilation.

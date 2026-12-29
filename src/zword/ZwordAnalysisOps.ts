@@ -54,10 +54,15 @@ import {
   fetchZwordXrefsPaged,
 } from "./ZwordReferenceOps.js";
 import { loadZwordStrings } from "./ZwordStringsOps.js";
+import {
+  boundedPageLimit,
+  paginationShouldAdvance,
+  readBytesChunkLen,
+  readBytesNextAddr,
+} from "./zwordKernel.js";
 
 const DECOMPILE_PAGE_BYTES = 32 * 1024;
 const DEFAULT_CALL_BUDGET_MS = 20_000;
-const READ_BYTES_CHUNK = 4096;
 
 export interface ZwordExecHelper {
   (
@@ -174,7 +179,12 @@ const fetchDecompile = async (
     status ??= parsed.data.decompilation?.status ?? parsed.data.status ?? null;
     const complete = parsed.data.complete_text !== false;
     const next = parsed.data.next_offset ?? null;
-    if (complete || next === null || next <= offset) break;
+    if (
+      complete ||
+      next === null ||
+      !paginationShouldAdvance(offset, true, next, 0, 1)
+    )
+      break;
     if (Buffer.byteLength(text, "utf8") >= ZWORD_MAX_FUNCTION_TEXT_BYTES) {
       truncated = true;
       break;
@@ -226,10 +236,16 @@ const fetchAssembly = async (
     const blocks: ZwordPinnedBlock[] = [];
     let offset = 0;
     while (blocks.length < ZWORD_MAX_PINNED_BLOCKS) {
+      const pageLimit = boundedPageLimit(
+        blocks.length,
+        ZWORD_MAX_PINNED_BLOCKS,
+        16,
+      );
+      if (pageLimit === 0) break;
       const pinnedReply = await ctx.runner.callTool(
         operation,
         "read_pinned_function",
-        { address, artifact_id: graphArtifactId, offset, limit: 16 },
+        { address, artifact_id: graphArtifactId, offset, limit: pageLimit },
         { signal },
       );
       if (!pinnedReply.ok) break;
@@ -237,8 +253,17 @@ const fetchAssembly = async (
       if (!parsed.success) break;
       for (const block of parsed.data.blocks ?? []) blocks.push(block);
       const next = parsed.data.next_offset ?? null;
-      if (next === null || next <= offset) break;
-      offset = next;
+      if (
+        !paginationShouldAdvance(
+          offset,
+          next !== null,
+          next ?? 0,
+          blocks.length,
+          ZWORD_MAX_PINNED_BLOCKS,
+        )
+      )
+        break;
+      offset = next!;
     }
     if (blocks.length > 0) return ok(formatZwordBlocks(blocks));
   }
@@ -388,13 +413,13 @@ export const executeZwordReadBytes = async (
         userMessage: `Zword read_bytes requires a 0x address and an integer length between 1 and ${String(MAX_READ_BYTES_LENGTH)}.`,
       }),
     );
-  const start = BigInt(address);
+  let cursor = BigInt(address);
   const chunks: Buffer[] = [];
   let collected = 0;
   let firstFileOffset: number | null = null;
   while (collected < length) {
-    const reqLen = Math.min(READ_BYTES_CHUNK, length - collected);
-    const chunkAddr = zwordAddressString(start + BigInt(collected));
+    const reqLen = readBytesChunkLen(length - collected);
+    const chunkAddr = zwordAddressString(cursor);
     const reply = await ctx.runner.callTool(
       "read_bytes",
       "read_native_bytes",
@@ -415,6 +440,7 @@ export const executeZwordReadBytes = async (
     chunks.push(buf);
     collected += buf.length;
     if (buf.length < reqLen) break;
+    cursor = readBytesNextAddr(cursor, BigInt(buf.length));
   }
   const combined = Buffer.concat(chunks, collected);
   const validated = nativeByteReadSchema.parse({

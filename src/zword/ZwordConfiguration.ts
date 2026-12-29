@@ -11,8 +11,12 @@ import {
 export const DEFAULT_ZWORD_OPERATION_TIMEOUT_MS = 120_000;
 export const DEFAULT_ZWORD_PREPARE_BUDGET_MS = 60_000;
 export const DEFAULT_ZWORD_IMPORT_TIMEOUT_MS = 60_000;
+export const MINIMUM_ZWORD_TIMEOUT_MS = 1;
+export const MAXIMUM_ZWORD_TIMEOUT_MS = 2_147_483_647;
 export const DEFAULT_ZWORD_CONCURRENCY = 4;
-export const MAX_ZWORD_CONCURRENCY = 8;
+export const MINIMUM_ZWORD_CONCURRENCY = 1;
+export const MAXIMUM_ZWORD_CONCURRENCY = 8;
+export const MAX_ZWORD_CONCURRENCY = MAXIMUM_ZWORD_CONCURRENCY;
 export const ZWORD_MAX_FUNCTION_TEXT_BYTES = 1024 * 1024;
 export const ZWORD_MAX_INVENTORY_ROWS = 65_536;
 export const ZWORD_MAX_STRING_ROWS = 65_536;
@@ -49,17 +53,6 @@ export interface ZwordConfigurationFailure {
   readonly setting: string | null;
   readonly remediation: string;
 }
-
-const positiveInt = (
-  raw: string | undefined,
-  fallback: number,
-  max: number,
-): number | null => {
-  if (raw === undefined || raw.length === 0) return fallback;
-  if (!/^[1-9]\d*$/u.test(raw)) return null;
-  const value = Number(raw);
-  return Number.isSafeInteger(value) && value <= max ? value : null;
-};
 
 const isUsableExecutable = (
   filePath: string,
@@ -188,57 +181,81 @@ export const readZwordConfiguration = (
         "Set ZWORD_STATE_DIR to an absolute owner-only directory, or unset it to use Zword's default.",
     });
 
-  const maxConcurrency = positiveInt(
-    environment.REA_ZWORD_CONCURRENCY,
-    DEFAULT_ZWORD_CONCURRENCY,
-    MAX_ZWORD_CONCURRENCY,
-  );
-  if (maxConcurrency === null)
+  const rawConcurrency = environment.REA_ZWORD_CONCURRENCY;
+  const maxConcurrency =
+    rawConcurrency === undefined || rawConcurrency.length === 0
+      ? DEFAULT_ZWORD_CONCURRENCY
+      : /^[1-9]\d*$/u.test(rawConcurrency)
+        ? Number(rawConcurrency)
+        : Number.NaN;
+  if (
+    !Number.isSafeInteger(maxConcurrency) ||
+    maxConcurrency < MINIMUM_ZWORD_CONCURRENCY ||
+    maxConcurrency > MAXIMUM_ZWORD_CONCURRENCY
+  )
     return err({
       code: "open_options_invalid",
-      reason: `REA_ZWORD_CONCURRENCY must be an integer from 1 to ${String(MAX_ZWORD_CONCURRENCY)}; received ${String(environment.REA_ZWORD_CONCURRENCY)}.`,
+      reason: `REA_ZWORD_CONCURRENCY must be an integer from ${String(MINIMUM_ZWORD_CONCURRENCY)} to ${String(MAXIMUM_ZWORD_CONCURRENCY)}; received ${String(rawConcurrency)}.`,
       setting: "REA_ZWORD_CONCURRENCY",
       remediation:
         "Correct REA_ZWORD_CONCURRENCY or unset it to use the default.",
     });
 
-  const operationTimeoutMs = positiveInt(
-    environment.REA_ZWORD_TIMEOUT_MS,
-    DEFAULT_ZWORD_OPERATION_TIMEOUT_MS,
-    2_147_483_647,
-  );
-  if (operationTimeoutMs === null)
+  const rawTimeoutMs = environment.REA_ZWORD_TIMEOUT_MS;
+  const operationTimeoutMs =
+    rawTimeoutMs === undefined || rawTimeoutMs.length === 0
+      ? DEFAULT_ZWORD_OPERATION_TIMEOUT_MS
+      : /^[1-9]\d*$/u.test(rawTimeoutMs)
+        ? Number(rawTimeoutMs)
+        : Number.NaN;
+  if (
+    !Number.isSafeInteger(operationTimeoutMs) ||
+    operationTimeoutMs < MINIMUM_ZWORD_TIMEOUT_MS ||
+    operationTimeoutMs > MAXIMUM_ZWORD_TIMEOUT_MS
+  )
     return err({
       code: "open_options_invalid",
-      reason: `REA_ZWORD_TIMEOUT_MS must be a positive integer millisecond value; received ${String(environment.REA_ZWORD_TIMEOUT_MS)}.`,
+      reason: `REA_ZWORD_TIMEOUT_MS must be a positive integer millisecond value; received ${String(rawTimeoutMs)}.`,
       setting: "REA_ZWORD_TIMEOUT_MS",
       remediation:
         "Correct REA_ZWORD_TIMEOUT_MS or unset it to use the default.",
     });
 
-  const prepareBudgetMs = positiveInt(
-    environment.REA_ZWORD_PREPARE_BUDGET_MS,
-    DEFAULT_ZWORD_PREPARE_BUDGET_MS,
-    2_147_483_647,
-  );
-  if (prepareBudgetMs === null)
+  const rawPrepareBudgetMs = environment.REA_ZWORD_PREPARE_BUDGET_MS;
+  const prepareBudgetMs =
+    rawPrepareBudgetMs === undefined || rawPrepareBudgetMs.length === 0
+      ? DEFAULT_ZWORD_PREPARE_BUDGET_MS
+      : /^[1-9]\d*$/u.test(rawPrepareBudgetMs)
+        ? Number(rawPrepareBudgetMs)
+        : Number.NaN;
+  if (
+    !Number.isSafeInteger(prepareBudgetMs) ||
+    prepareBudgetMs < MINIMUM_ZWORD_TIMEOUT_MS ||
+    prepareBudgetMs > MAXIMUM_ZWORD_TIMEOUT_MS
+  )
     return err({
       code: "open_options_invalid",
-      reason: `REA_ZWORD_PREPARE_BUDGET_MS must be a positive integer millisecond value; received ${String(environment.REA_ZWORD_PREPARE_BUDGET_MS)}.`,
+      reason: `REA_ZWORD_PREPARE_BUDGET_MS must be a positive integer millisecond value; received ${String(rawPrepareBudgetMs)}.`,
       setting: "REA_ZWORD_PREPARE_BUDGET_MS",
       remediation:
         "Correct REA_ZWORD_PREPARE_BUDGET_MS or unset it to use the default.",
     });
 
-  const importTimeoutMs = positiveInt(
-    environment.REA_ZWORD_IMPORT_TIMEOUT_MS,
-    DEFAULT_ZWORD_IMPORT_TIMEOUT_MS,
-    2_147_483_647,
-  );
-  if (importTimeoutMs === null)
+  const rawImportTimeoutMs = environment.REA_ZWORD_IMPORT_TIMEOUT_MS;
+  const importTimeoutMs =
+    rawImportTimeoutMs === undefined || rawImportTimeoutMs.length === 0
+      ? DEFAULT_ZWORD_IMPORT_TIMEOUT_MS
+      : /^[1-9]\d*$/u.test(rawImportTimeoutMs)
+        ? Number(rawImportTimeoutMs)
+        : Number.NaN;
+  if (
+    !Number.isSafeInteger(importTimeoutMs) ||
+    importTimeoutMs < MINIMUM_ZWORD_TIMEOUT_MS ||
+    importTimeoutMs > MAXIMUM_ZWORD_TIMEOUT_MS
+  )
     return err({
       code: "open_options_invalid",
-      reason: `REA_ZWORD_IMPORT_TIMEOUT_MS must be a positive integer millisecond value; received ${String(environment.REA_ZWORD_IMPORT_TIMEOUT_MS)}.`,
+      reason: `REA_ZWORD_IMPORT_TIMEOUT_MS must be a positive integer millisecond value; received ${String(rawImportTimeoutMs)}.`,
       setting: "REA_ZWORD_IMPORT_TIMEOUT_MS",
       remediation:
         "Correct REA_ZWORD_IMPORT_TIMEOUT_MS or unset it to use the default.",
